@@ -1,0 +1,37 @@
+[Unit]
+Description=Gov Dashboard - Government Activity Monitoring
+After=network-online.target
+Wants=network-online.target
+ConditionPathIsMountPoint=/media/veracrypt1
+
+[Service]
+Type=exec
+WorkingDirectory=/media/veracrypt1/Cursor/Cursor Projects/Gov Dashboard (US Only)
+ExecStartPre=/bin/bash -c 'test -d /media/veracrypt1/Cursor && echo "VeraCrypt mount OK"'
+ExecStart=/usr/bin/docker compose up --abort-on-container-exit
+ExecStop=/usr/bin/docker compose down
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=120
+TimeoutStopSec=60
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=false
+ReadWritePaths=/media/veracrypt1/Cursor/Cursor Projects/Gov Dashboard (US Only)
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=govdashboard
+
+[Install]
+WantedBy=multi-user.target

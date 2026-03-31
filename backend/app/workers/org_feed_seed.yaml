@@ -1,0 +1,73 @@
+# Initial feed URLs for key organizations.
+# Keyed by organization abbreviation; looked up after org registry seeding.
+# feed_type: rss | api | scrape
+# content_type: press | directives | contracts | advisories | guidance | testimony | foia
+
+feeds:
+  DOD:
+    - url: https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=1&Site=945
+      feed_type: rss
+      content_type: press
+      poll_interval_minutes: 15
+    - url: https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=2&Site=945
+      feed_type: rss
+      content_type: contracts
+      poll_interval_minutes: 15
+
+  ARMY:
+    - url: https://www.army.mil/rss/
+      feed_type: rss
+      content_type: press
+      poll_interval_minutes: 15
+
+  USMC:
+    - url: https://www.marines.mil/DesktopModules/ArticleCS/RSS.ashx?ContentType=1&Site=702
+      feed_type: rss
+      content_type: press
+      poll_interval_minutes: 15
+    - url: https://www.marines.mil/DesktopModules/ArticleCS/RSS.ashx?ContentType=13&Site=702
+      feed_type: rss
+      content_type: directives
+      poll_interval_minutes: 360
+
+  USSF:
+    - url: https://www.spaceforce.mil/DesktopModules/ArticleCS/RSS.ashx?ContentType=1&Site=1060
+      feed_type: rss
+      content_type: press
+      poll_interval_minutes: 15
+
+  USN:
+    - url: https://www.navy.mil/Press-Office/RSS/
+      feed_type: rss
+      content_type: press
+      poll_interval_minutes: 15
+
+  USCG:
+    - url: https://www.news.coastguard.mil/rss/
+      feed_type: rss
+      content_type: press
+      poll_interval_minutes: 15
+
+  NSA:
+    - url: https://www.nsa.gov/Press-Room/Cybersecurity-Advisories-Guidance/
+      feed_type: scrape
+      content_type: advisories
+      poll_interval_minutes: 120
+
+  ODNI:
+    - url: https://www.dni.gov/index.php/newsroom
+      feed_type: scrape
+      content_type: press
+      poll_interval_minutes: 120
+
+  CIA:
+    - url: https://www.cia.gov/stories/
+      feed_type: scrape
+      content_type: press
+      poll_interval_minutes: 120
+
+  NRO:
+    - url: https://www.nro.gov/news/
+      feed_type: scrape
+      content_type: press
+      poll_interval_minutes: 120
