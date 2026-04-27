@@ -18,10 +18,7 @@ pyyaml
 pytest
 pytest-asyncio
 pytest-httpx
-factory-boy
-testcontainers
 coverage
-aiosqlite
 playwright
 psutil
 pdfplumber>=0.11

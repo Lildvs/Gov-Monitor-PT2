@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 # can reach the project.
 USER_AGENT = (
     "GovDashboardUSOnly/1.0 "
-    "(+https://github.com/local/gov-dashboard-us-only)"
+    "(+https://github.com/Lildvs/Gov-Monitor-PT2)"
 )
 BOOTSTRAP_DAYS = 365
 DEFAULT_TIMEOUT = 30.0
