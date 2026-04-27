@@ -19,8 +19,8 @@ const STAT_DEFS: StatDef[] = [
   { key: "organizations", label: "Agencies", color: "var(--color-orgs)", view: "organizations" },
 ];
 
-export type StatsClickHandler = (view: ViewId) => void;
-export type UpdateDoneHandler = () => void;
+type StatsClickHandler = (view: ViewId) => void;
+type UpdateDoneHandler = () => void;
 
 let _onUpdateDone: UpdateDoneHandler | null = null;
 

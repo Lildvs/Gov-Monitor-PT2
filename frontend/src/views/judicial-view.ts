@@ -100,10 +100,6 @@ function badgeColorForType(opType: string | null): string {
   return "#a855f7";
 }
 
-function truncateText(text: string, max: number): string {
-  return text.length > max ? text.slice(0, max) + "\u2026" : text;
-}
-
 function metaRow(label: string, value: string | null | undefined): string {
   if (!value) return "";
   return `<tr><td class="jdp-inline__label">${label}</td><td class="jdp-inline__value">${value}</td></tr>`;
@@ -138,7 +134,7 @@ function buildDetailHtml(
     metaRow("Judges", detail.judges),
     metaRow("Citation Count", detail.citation_count != null ? String(detail.citation_count) : null),
     metaRow("PACER Case ID", detail.pacer_case_id),
-    metaRow("Attorneys", detail.attorneys ? truncateText(detail.attorneys, 300) : null),
+    metaRow("Attorneys", detail.attorneys ? truncate(detail.attorneys, 300) : null),
   ].filter(Boolean).join("");
 
   const citationsHtml = detail.citations?.length
@@ -162,7 +158,7 @@ function buildDetailHtml(
             ? ` <a class="jdp-inline__dl" href="${op.download_url}" target="_blank" rel="noopener noreferrer">PDF ↗</a>`
             : "";
           const textBlock = op.text
-            ? `<div class="jdp-inline__opinion-text">${truncateText(op.text, 6000)}</div>`
+            ? `<div class="jdp-inline__opinion-text">${truncate(op.text, 6000)}</div>`
             : "";
           return `<div class="jdp-inline__opinion">
             <div class="jdp-inline__opinion-header">${header}${dlLink}</div>
@@ -182,7 +178,7 @@ function buildDetailHtml(
     ${decision.summary ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Summary</div><div class="jdp-inline__text">${decision.summary}</div></div>` : ""}
     ${detail.disposition ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Disposition</div><div class="jdp-inline__text">${detail.disposition}</div></div>` : ""}
     ${detail.syllabus ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Syllabus</div><div class="jdp-inline__text">${detail.syllabus}</div></div>` : ""}
-    ${detail.procedural_history ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Procedural History</div><div class="jdp-inline__text">${truncateText(detail.procedural_history, 2000)}</div></div>` : ""}
+    ${detail.procedural_history ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Procedural History</div><div class="jdp-inline__text">${truncate(detail.procedural_history, 2000)}</div></div>` : ""}
     ${citationsHtml}
     ${opinionsHtml}
     ${sourceLink}

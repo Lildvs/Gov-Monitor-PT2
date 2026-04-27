@@ -3,7 +3,6 @@ import type {
   StatsResponse,
   Jurisdiction,
   Organization,
-  OrganizationTree,
   Bill,
   ExecutiveOrder,
   RegulatoryAction,
@@ -15,7 +14,6 @@ import type {
   Interview,
   ContractAward,
   CongressionalTestimony,
-  HealthStatus,
   SearchResult,
   WorkerHealthItem,
   JurisdictionActivity,
@@ -35,14 +33,10 @@ type ListParams = {
 export const fetchStats = () => get<StatsResponse>("/stats/");
 export const fetchStatsByJurisdiction = () =>
   get<JurisdictionActivity[]>("/stats/by-jurisdiction");
-export const fetchHealth = () => get<HealthStatus>("/health/");
 export const fetchJurisdictions = () => get<Jurisdiction[]>("/jurisdictions/");
 
 export const fetchOrganizations = (params?: ListParams) =>
   get<Organization[]>(`/organizations/${buildQuery(params ?? {})}`);
-
-export const fetchOrganizationTree = (id: number) =>
-  get<OrganizationTree>(`/organizations/${id}/tree`);
 
 export const fetchBills = (params?: ListParams) =>
   get<Bill[]>(`/bills/${buildQuery(params ?? {})}`);
@@ -103,7 +97,7 @@ export const fetchSearchResults = (q: string, types?: string, limit?: number) =>
 export const fetchWorkerHealth = () =>
   get<WorkerHealthItem[]>("/worker-health/");
 
-export interface TriggerUpdateResult {
+interface TriggerUpdateResult {
   status: string;
   workers_launched: number;
   worker_ids: string[];

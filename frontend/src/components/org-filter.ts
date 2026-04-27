@@ -1,6 +1,6 @@
 import type { Organization } from "../types/api.js";
 
-export type OrgFilterChangeHandler = (orgId: number | null) => void;
+type OrgFilterChangeHandler = (orgId: number | null) => void;
 
 export function renderOrgFilter(
   container: HTMLElement,

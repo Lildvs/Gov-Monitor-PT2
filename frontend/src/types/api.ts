@@ -305,16 +305,6 @@ export interface JurisdictionActivity {
   total: number;
 }
 
-export interface CrossReference {
-  id: number;
-  source_type: string;
-  source_entity_id: number;
-  target_type: string;
-  target_entity_id: number;
-  relationship_type: string | null;
-  created_at: string;
-}
-
 export type ViewId =
   | "map"
   | "legislation"
@@ -338,30 +328,3 @@ export interface WsMessage {
   data?: Record<string, unknown>;
 }
 
-export interface ScraperAlertMessage {
-  type: "scraper_alert";
-  source: string;
-  state: string;
-  reason: string;
-  failures: number;
-  broken_since: string | null;
-}
-
-export interface GovernorChangeMessage {
-  type: "governor_change_detected";
-  state: string;
-  state_name: string;
-  detected_name: string;
-  count: number;
-  current_governor: string;
-  term_ended: string | null;
-}
-
-export interface GovernorTransitionWarningMessage {
-  type: "governor_transition_warning";
-  state: string;
-  state_name: string;
-  governor: string;
-  term_end: string;
-  days_remaining: number;
-}

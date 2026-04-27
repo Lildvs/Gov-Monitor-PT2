@@ -1,6 +1,6 @@
 import type { Scope } from "../api/endpoints.js";
 
-export type ScopeChangeHandler = (next: Scope) => void;
+type ScopeChangeHandler = (next: Scope) => void;
 
 const LABELS: Record<Scope, string> = {
   all: "All",

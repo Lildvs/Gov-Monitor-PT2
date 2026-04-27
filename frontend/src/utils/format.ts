@@ -8,7 +8,7 @@ export function formatDate(iso: string | null | undefined): string {
   });
 }
 
-export interface EventDate {
+interface EventDate {
   text: string;
   isFallback: boolean;
   tooltip: string;
@@ -17,7 +17,7 @@ export interface EventDate {
 const FALLBACK_TOOLTIP =
   "Approximate — source did not expose a real action date, so the date below is when this dashboard first scraped the record.";
 
-export function resolveEventDate(
+function resolveEventDate(
   actual: string | null | undefined,
   fallback: string | null | undefined,
 ): EventDate {

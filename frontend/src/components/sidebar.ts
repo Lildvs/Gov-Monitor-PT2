@@ -24,7 +24,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "worker-health", icon: "\u{1F527}", label: "Worker Health" },
 ];
 
-export type NavClickHandler = (view: ViewId) => void;
+type NavClickHandler = (view: ViewId) => void;
 
 export function renderSidebar(
   container: HTMLElement,
