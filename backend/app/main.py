@@ -8,7 +8,6 @@ from app.routers import (
     admin,
     bills,
     contracts,
-    cross_references,
     executive_orders,
     guidance,
     health,
@@ -93,7 +92,6 @@ app.include_router(contracts.router)
 app.include_router(testimony.router)
 app.include_router(stats.router)
 app.include_router(search.router)
-app.include_router(cross_references.router)
 app.include_router(worker_health.router)
 app.include_router(health.router)
 
