@@ -143,7 +143,7 @@ export interface GuidanceDocument {
   source_id: string;
   title: string;
   summary: string | null;
-  agency: string | null;
+  agency: string;
   category: string | null;
   effective_date: string | null;
   source_url: string | null;
@@ -235,16 +235,15 @@ export interface Interview {
 
 export interface ContractAward {
   id: number;
-  organization_id: number;
+  organization_id: number | null;
   source_id: string;
   contract_number: string | null;
   title: string;
   summary: string | null;
-  vendor_name: string | null;
-  award_amount_cents: number | null;
+  vendor: string | null;
+  amount_cents: number | null;
   award_date: string | null;
-  naics_code: string | null;
-  place_of_performance: string | null;
+  piid: string | null;
   source_url: string | null;
   created_at: string;
   updated_at: string;
@@ -254,21 +253,19 @@ export interface CongressionalTestimony {
   id: number;
   organization_id: number | null;
   official_id: number | null;
-  source_id: string;
+  source_id: string | null;
   committee: string;
   title: string;
   summary: string | null;
-  hearing_date: string | null;
-  witness_name: string | null;
-  witness_title: string | null;
+  testimony_date: string | null;
   transcript_url: string | null;
   video_url: string | null;
+  source_url: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export interface HealthStatus {
-  status: string;
   database: string;
   redis: string;
 }

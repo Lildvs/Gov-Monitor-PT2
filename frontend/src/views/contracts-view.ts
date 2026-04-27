@@ -53,10 +53,10 @@ export async function renderContractsView(container: HTMLElement): Promise<void>
         summary: a.summary,
         meta: [
           { label: "Contract#", value: a.contract_number ?? "—" },
-          { label: "Vendor", value: a.vendor_name ?? "—" },
-          { label: "Amount", value: formatCents(a.award_amount_cents) },
+          { label: "Vendor", value: a.vendor ?? "—" },
+          { label: "Amount", value: formatCents(a.amount_cents) },
           { label: "Date", value: formatDate(a.award_date) },
-          { label: "NAICS", value: a.naics_code ?? "—" },
+          { label: "PIID", value: a.piid ?? "—" },
         ],
         url: a.source_url,
       })),

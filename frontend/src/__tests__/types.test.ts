@@ -51,24 +51,23 @@ describe("API type completeness", () => {
     expect(md.directive_type).toBe("instruction");
   });
 
-  it("ContractAward has award_amount_cents", () => {
+  it("ContractAward has amount_cents", () => {
     const ca: ContractAward = {
       id: 1,
-      organization_id: 1,
+      organization_id: null,
       source_id: "test",
       contract_number: "W911NF-26-C-0001",
       title: "Test Contract",
       summary: null,
-      vendor_name: "Acme Corp",
-      award_amount_cents: 5000000,
+      vendor: "Acme Corp",
+      amount_cents: 5000000,
       award_date: "2026-01-15T00:00:00Z",
-      naics_code: "541330",
-      place_of_performance: null,
+      piid: "541330",
       source_url: null,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     };
-    expect(ca.award_amount_cents).toBe(5000000);
+    expect(ca.amount_cents).toBe(5000000);
   });
 
   it("CongressionalTestimony has committee", () => {
@@ -76,15 +75,14 @@ describe("API type completeness", () => {
       id: 1,
       organization_id: null,
       official_id: null,
-      source_id: "test",
+      source_id: null,
       committee: "Senate Armed Services",
       title: "Test Hearing",
       summary: null,
-      hearing_date: null,
-      witness_name: null,
-      witness_title: null,
+      testimony_date: null,
       transcript_url: null,
       video_url: null,
+      source_url: null,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     };

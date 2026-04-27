@@ -52,11 +52,9 @@ export async function renderTestimonyView(container: HTMLElement): Promise<void>
         summary: t.summary,
         meta: [
           { label: "Committee", value: t.committee },
-          { label: "Witness", value: t.witness_name ?? "—" },
-          { label: "Witness Title", value: t.witness_title ?? "—" },
-          { label: "Date", value: formatDate(t.hearing_date) },
+          { label: "Date", value: formatDate(t.testimony_date) },
         ],
-        url: t.transcript_url ?? t.video_url,
+        url: t.source_url ?? t.transcript_url ?? t.video_url,
       })),
     );
   }
