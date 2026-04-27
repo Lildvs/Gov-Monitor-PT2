@@ -13,10 +13,15 @@ export function showNotification(msg: WsMessage): void {
 
   const el = document.createElement("div");
   el.className = "notification";
-  el.innerHTML = `
-    <div class="notification__source">${msg.source}</div>
-    <div>${msg.type}${msg.count ? ` (${msg.count} new)` : ""}</div>
-  `;
+
+  const sourceDiv = document.createElement("div");
+  sourceDiv.className = "notification__source";
+  sourceDiv.textContent = msg.source;
+
+  const infoDiv = document.createElement("div");
+  infoDiv.textContent = msg.count ? `${msg.type} (${msg.count} new)` : msg.type;
+
+  el.append(sourceDiv, infoDiv);
 
   banner.appendChild(el);
 

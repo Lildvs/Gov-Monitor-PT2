@@ -3,7 +3,10 @@ import { formatDateTime } from "../utils/format.js";
 import type { WorkerHealthItem } from "../types/api.js";
 
 export async function renderWorkerHealthView(container: HTMLElement): Promise<void> {
-  container.innerHTML = '<div class="loading">Loading worker health...</div>';
+  const loading = document.createElement("div");
+  loading.className = "loading";
+  loading.textContent = "Loading worker health...";
+  container.replaceChildren(loading);
 
   let workers: WorkerHealthItem[] = [];
   try {
@@ -12,77 +15,117 @@ export async function renderWorkerHealthView(container: HTMLElement): Promise<vo
     /* empty */
   }
 
-  container.innerHTML = "";
+  container.replaceChildren();
 
   const header = document.createElement("div");
   header.className = "view-header";
-  header.innerHTML = `
-    <div class="view-header__title">Worker Health Monitor</div>
-    <div class="view-header__count">${workers.length} workers</div>
-  `;
+
+  const headerTitle = document.createElement("div");
+  headerTitle.className = "view-header__title";
+  headerTitle.textContent = "Worker Health Monitor";
+
+  const headerCount = document.createElement("div");
+  headerCount.className = "view-header__count";
+  headerCount.textContent = `${workers.length} workers`;
+
+  header.append(headerTitle, headerCount);
   container.appendChild(header);
 
   if (workers.length === 0) {
-    container.innerHTML += `
-      <div class="empty">
-        <div class="empty__icon">🔧</div>
-        <div class="empty__text">No worker status data available. Workers have not run yet.</div>
-      </div>
-    `;
+    const empty = document.createElement("div");
+    empty.className = "empty";
+
+    const emptyIcon = document.createElement("div");
+    emptyIcon.className = "empty__icon";
+    emptyIcon.textContent = "\uD83D\uDD27";
+
+    const emptyText = document.createElement("div");
+    emptyText.className = "empty__text";
+    emptyText.textContent = "No worker status data available. Workers have not run yet.";
+
+    empty.append(emptyIcon, emptyText);
+    container.appendChild(empty);
     return;
   }
 
-  const table = document.createElement("div");
-  table.style.padding = "16px";
-  table.style.overflowX = "auto";
+  const wrapper = document.createElement("div");
+  wrapper.style.padding = "16px";
+  wrapper.style.overflowX = "auto";
 
-  const tableHtml = `
-    <table style="width:100%;border-collapse:collapse;font-size:12px;font-family:var(--font-mono)">
-      <thead>
-        <tr style="border-bottom:2px solid var(--border-color);text-align:left">
-          <th style="padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px">Source</th>
-          <th style="padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px">Status</th>
-          <th style="padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px">Last Poll</th>
-          <th style="padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px">Last Success</th>
-          <th style="padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px">Records</th>
-          <th style="padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px">Errors</th>
-          <th style="padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px">Freshness</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${workers.map((w) => {
-          const statusColor = w.status === "polling"
-            ? "var(--color-info)"
-            : w.is_stale
-              ? "var(--color-error)"
-              : "var(--color-active)";
+  const tableEl = document.createElement("table");
+  tableEl.style.cssText = "width:100%;border-collapse:collapse;font-size:12px;font-family:var(--font-mono)";
 
-          const statusDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${statusColor};margin-right:6px;box-shadow:0 0 6px ${statusColor}"></span>`;
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  headRow.style.cssText = "border-bottom:2px solid var(--border-color);text-align:left";
 
-          const freshnessText = w.minutes_since_success !== null
-            ? w.minutes_since_success < 60
-              ? `${w.minutes_since_success}m ago`
-              : `${Math.round(w.minutes_since_success / 60)}h ago`
-            : "Never";
+  const thStyle = "padding:8px;color:var(--text-muted);text-transform:uppercase;font-size:10px;letter-spacing:1px";
+  for (const label of ["Source", "Status", "Last Poll", "Last Success", "Records", "Errors", "Freshness"]) {
+    const th = document.createElement("th");
+    th.style.cssText = thStyle;
+    th.textContent = label;
+    headRow.appendChild(th);
+  }
 
-          const freshnessColor = w.is_stale ? "var(--color-error)" : "var(--color-active)";
+  thead.appendChild(headRow);
+  tableEl.appendChild(thead);
 
-          return `
-            <tr style="border-bottom:1px solid var(--border-color)">
-              <td style="padding:8px;font-weight:600">${w.source_name}</td>
-              <td style="padding:8px">${statusDot}${w.status}</td>
-              <td style="padding:8px;color:var(--text-secondary)">${formatDateTime(w.last_poll_at)}</td>
-              <td style="padding:8px;color:var(--text-secondary)">${formatDateTime(w.last_success_at)}</td>
-              <td style="padding:8px">${w.records_fetched.toLocaleString()}</td>
-              <td style="padding:8px;color:${w.error_count > 0 ? 'var(--color-error)' : 'var(--text-muted)'}">${w.error_count}</td>
-              <td style="padding:8px;color:${freshnessColor}">${freshnessText}</td>
-            </tr>
-          `;
-        }).join("")}
-      </tbody>
-    </table>
-  `;
+  const tbody = document.createElement("tbody");
 
-  table.innerHTML = tableHtml;
-  container.appendChild(table);
+  for (const w of workers) {
+    const statusClr = w.status === "polling"
+      ? "var(--color-info)"
+      : w.is_stale
+        ? "var(--color-error)"
+        : "var(--color-active)";
+
+    const freshnessText = w.minutes_since_success !== null
+      ? w.minutes_since_success < 60
+        ? `${w.minutes_since_success}m ago`
+        : `${Math.round(w.minutes_since_success / 60)}h ago`
+      : "Never";
+
+    const freshnessColor = w.is_stale ? "var(--color-error)" : "var(--color-active)";
+
+    const tr = document.createElement("tr");
+    tr.style.cssText = "border-bottom:1px solid var(--border-color)";
+
+    const tdSource = document.createElement("td");
+    tdSource.style.cssText = "padding:8px;font-weight:600";
+    tdSource.textContent = w.source_name;
+
+    const tdStatus = document.createElement("td");
+    tdStatus.style.cssText = "padding:8px";
+    const statusDot = document.createElement("span");
+    statusDot.style.cssText = `display:inline-block;width:8px;height:8px;border-radius:50%;background:${statusClr};margin-right:6px;box-shadow:0 0 6px ${statusClr}`;
+    tdStatus.appendChild(statusDot);
+    tdStatus.append(w.status);
+
+    const tdLastPoll = document.createElement("td");
+    tdLastPoll.style.cssText = "padding:8px;color:var(--text-secondary)";
+    tdLastPoll.textContent = formatDateTime(w.last_poll_at);
+
+    const tdLastSuccess = document.createElement("td");
+    tdLastSuccess.style.cssText = "padding:8px;color:var(--text-secondary)";
+    tdLastSuccess.textContent = formatDateTime(w.last_success_at);
+
+    const tdRecords = document.createElement("td");
+    tdRecords.style.cssText = "padding:8px";
+    tdRecords.textContent = w.records_fetched.toLocaleString();
+
+    const tdErrors = document.createElement("td");
+    tdErrors.style.cssText = `padding:8px;color:${w.error_count > 0 ? "var(--color-error)" : "var(--text-muted)"}`;
+    tdErrors.textContent = String(w.error_count);
+
+    const tdFreshness = document.createElement("td");
+    tdFreshness.style.cssText = `padding:8px;color:${freshnessColor}`;
+    tdFreshness.textContent = freshnessText;
+
+    tr.append(tdSource, tdStatus, tdLastPoll, tdLastSuccess, tdRecords, tdErrors, tdFreshness);
+    tbody.appendChild(tr);
+  }
+
+  tableEl.appendChild(tbody);
+  wrapper.appendChild(tableEl);
+  container.appendChild(wrapper);
 }

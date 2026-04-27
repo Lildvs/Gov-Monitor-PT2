@@ -100,9 +100,30 @@ function badgeColorForType(opType: string | null): string {
   return "#a855f7";
 }
 
-function metaRow(label: string, value: string | null | undefined): string {
-  if (!value) return "";
-  return `<tr><td class="jdp-inline__label">${label}</td><td class="jdp-inline__value">${value}</td></tr>`;
+function metaRow(label: string, value: string | null | undefined): HTMLTableRowElement | null {
+  if (!value) return null;
+  const tr = document.createElement("tr");
+  const tdLabel = document.createElement("td");
+  tdLabel.className = "jdp-inline__label";
+  tdLabel.textContent = label;
+  const tdValue = document.createElement("td");
+  tdValue.className = "jdp-inline__value";
+  tdValue.textContent = value;
+  tr.append(tdLabel, tdValue);
+  return tr;
+}
+
+function makeTextSection(title: string, text: string): HTMLElement {
+  const section = document.createElement("div");
+  section.className = "jdp-inline__section";
+  const sTitle = document.createElement("div");
+  sTitle.className = "jdp-inline__section-title";
+  sTitle.textContent = title;
+  const sText = document.createElement("div");
+  sText.className = "jdp-inline__text";
+  sText.textContent = text;
+  section.append(sTitle, sText);
+  return section;
 }
 
 function opinionTypeLabel(t: string | null): string {
@@ -115,10 +136,19 @@ function opinionTypeLabel(t: string | null): string {
   return map[t] ?? t;
 }
 
-function buildDetailHtml(
+function buildDetailElement(
   decision: JudicialDecision,
   detail: JudicialSourceDetail,
-): string {
+): DocumentFragment {
+  const frag = document.createDocumentFragment();
+
+  const titleDiv = document.createElement("div");
+  titleDiv.className = "jdp-inline__title";
+  titleDiv.textContent = detail.case_name_full ?? detail.case_name ?? decision.title;
+  frag.appendChild(titleDiv);
+
+  const table = document.createElement("table");
+  table.className = "jdp-inline__table";
   const rows = [
     metaRow("Docket No.", detail.docket_number ?? decision.case_number),
     metaRow("Court", resolveCourtName(detail.court_name ?? decision.court)),
@@ -135,54 +165,105 @@ function buildDetailHtml(
     metaRow("Citation Count", detail.citation_count != null ? String(detail.citation_count) : null),
     metaRow("PACER Case ID", detail.pacer_case_id),
     metaRow("Attorneys", detail.attorneys ? truncate(detail.attorneys, 300) : null),
-  ].filter(Boolean).join("");
+  ];
+  for (const row of rows) {
+    if (row) table.appendChild(row);
+  }
+  frag.appendChild(table);
 
-  const citationsHtml = detail.citations?.length
-    ? `<div class="jdp-inline__section">
-        <div class="jdp-inline__section-title">Citations</div>
-        <div class="jdp-inline__chips">${detail.citations.map((c) => `<span class="jdp-inline__chip">${c}</span>`).join("")}</div>
-      </div>`
-    : "";
+  if (decision.summary) {
+    frag.appendChild(makeTextSection("Summary", decision.summary));
+  }
+  if (detail.disposition) {
+    frag.appendChild(makeTextSection("Disposition", detail.disposition));
+  }
+  if (detail.syllabus) {
+    frag.appendChild(makeTextSection("Syllabus", detail.syllabus));
+  }
+  if (detail.procedural_history) {
+    frag.appendChild(makeTextSection("Procedural History", truncate(detail.procedural_history, 2000)));
+  }
 
-  const opinionsHtml = detail.opinions?.length
-    ? `<div class="jdp-inline__section">
-        <div class="jdp-inline__section-title">Opinions (${detail.opinions.length})</div>
-        ${detail.opinions.map((op) => {
-          const header = [
-            opinionTypeLabel(op.type),
-            op.author ? `by ${op.author}` : op.per_curiam ? "Per Curiam" : "",
-            op.page_count ? `${op.page_count} pages` : "",
-            op.opinions_cited_count ? `cites ${op.opinions_cited_count} opinions` : "",
-          ].filter(Boolean).join(" \u00b7 ");
-          const dlLink = op.download_url
-            ? ` <a class="jdp-inline__dl" href="${op.download_url}" target="_blank" rel="noopener noreferrer">PDF ↗</a>`
-            : "";
-          const textBlock = op.text
-            ? `<div class="jdp-inline__opinion-text">${truncate(op.text, 6000)}</div>`
-            : "";
-          return `<div class="jdp-inline__opinion">
-            <div class="jdp-inline__opinion-header">${header}${dlLink}</div>
-            ${textBlock}
-          </div>`;
-        }).join("")}
-      </div>`
-    : "";
+  if (detail.citations?.length) {
+    const section = document.createElement("div");
+    section.className = "jdp-inline__section";
+    const sTitle = document.createElement("div");
+    sTitle.className = "jdp-inline__section-title";
+    sTitle.textContent = "Citations";
+    section.appendChild(sTitle);
+    const chips = document.createElement("div");
+    chips.className = "jdp-inline__chips";
+    for (const c of detail.citations) {
+      const chip = document.createElement("span");
+      chip.className = "jdp-inline__chip";
+      chip.textContent = c;
+      chips.appendChild(chip);
+    }
+    section.appendChild(chips);
+    frag.appendChild(section);
+  }
 
-  const sourceLink = detail.opinion_page_url
-    ? `<div class="jdp-inline__section"><a class="jdp-inline__link" href="${detail.opinion_page_url}" target="_blank" rel="noopener noreferrer">View on CourtListener ↗</a></div>`
-    : "";
+  if (detail.opinions?.length) {
+    const section = document.createElement("div");
+    section.className = "jdp-inline__section";
+    const sTitle = document.createElement("div");
+    sTitle.className = "jdp-inline__section-title";
+    sTitle.textContent = `Opinions (${detail.opinions.length})`;
+    section.appendChild(sTitle);
 
-  return `
-    <div class="jdp-inline__title">${detail.case_name_full ?? detail.case_name ?? decision.title}</div>
-    <table class="jdp-inline__table">${rows}</table>
-    ${decision.summary ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Summary</div><div class="jdp-inline__text">${decision.summary}</div></div>` : ""}
-    ${detail.disposition ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Disposition</div><div class="jdp-inline__text">${detail.disposition}</div></div>` : ""}
-    ${detail.syllabus ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Syllabus</div><div class="jdp-inline__text">${detail.syllabus}</div></div>` : ""}
-    ${detail.procedural_history ? `<div class="jdp-inline__section"><div class="jdp-inline__section-title">Procedural History</div><div class="jdp-inline__text">${truncate(detail.procedural_history, 2000)}</div></div>` : ""}
-    ${citationsHtml}
-    ${opinionsHtml}
-    ${sourceLink}
-  `;
+    for (const op of detail.opinions) {
+      const opDiv = document.createElement("div");
+      opDiv.className = "jdp-inline__opinion";
+
+      const headerDiv = document.createElement("div");
+      headerDiv.className = "jdp-inline__opinion-header";
+      const headerText = [
+        opinionTypeLabel(op.type),
+        op.author ? `by ${op.author}` : op.per_curiam ? "Per Curiam" : "",
+        op.page_count ? `${op.page_count} pages` : "",
+        op.opinions_cited_count ? `cites ${op.opinions_cited_count} opinions` : "",
+      ].filter(Boolean).join(" \u00b7 ");
+      headerDiv.append(headerText);
+      if (op.download_url) {
+        headerDiv.append(" ");
+        const dlLink = document.createElement("a");
+        dlLink.className = "jdp-inline__dl";
+        dlLink.href = op.download_url;
+        dlLink.target = "_blank";
+        dlLink.rel = "noopener noreferrer";
+        dlLink.textContent = "PDF \u2197";
+        headerDiv.appendChild(dlLink);
+      }
+
+      opDiv.appendChild(headerDiv);
+
+      if (op.text) {
+        const textDiv = document.createElement("div");
+        textDiv.className = "jdp-inline__opinion-text";
+        textDiv.textContent = truncate(op.text, 6000);
+        opDiv.appendChild(textDiv);
+      }
+
+      section.appendChild(opDiv);
+    }
+
+    frag.appendChild(section);
+  }
+
+  if (detail.opinion_page_url) {
+    const section = document.createElement("div");
+    section.className = "jdp-inline__section";
+    const a = document.createElement("a");
+    a.className = "jdp-inline__link";
+    a.href = detail.opinion_page_url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = "View on CourtListener \u2197";
+    section.appendChild(a);
+    frag.appendChild(section);
+  }
+
+  return frag;
 }
 
 function sortDecisionsNewestFirst(decisions: JudicialDecision[]): void {
@@ -410,7 +491,7 @@ export async function renderJudicialView(container: HTMLElement): Promise<void> 
 
         try {
           const detail = await fetchJudicialSourceDetail(d.id);
-          detailEl.innerHTML = buildDetailHtml(d, detail);
+          detailEl.replaceChildren(buildDetailElement(d, detail));
         } catch (err) {
           console.error("Failed to load case detail:", err);
           const errWrap = document.createElement("div");

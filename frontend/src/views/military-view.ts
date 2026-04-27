@@ -14,7 +14,10 @@ const BRANCHES = [
 ];
 
 export async function renderMilitaryView(container: HTMLElement): Promise<void> {
-  container.innerHTML = '<div class="loading">Loading military data...</div>';
+  const initLoading = document.createElement("div");
+  initLoading.className = "loading";
+  initLoading.textContent = "Loading military data\u2026";
+  container.replaceChildren(initLoading);
 
   let selectedBranch: string | null = null;
   let orgs: Organization[] = [];
@@ -51,7 +54,7 @@ export async function renderMilitaryView(container: HTMLElement): Promise<void> 
       /* empty */
     }
 
-    container.innerHTML = "";
+    container.replaceChildren();
 
     const tabBar = document.createElement("div");
     tabBar.className = "filter-bar";
@@ -78,19 +81,28 @@ export async function renderMilitaryView(container: HTMLElement): Promise<void> 
 
     const header = document.createElement("div");
     header.className = "view-header";
-    header.innerHTML = `
-      <div class="view-header__title">Military Dashboard${selectedBranch ? ` — ${selectedBranch}` : ""}</div>
-      <div class="view-header__count">${directives.length} directives · ${press.length} press</div>
-    `;
+    const headerTitle = document.createElement("div");
+    headerTitle.className = "view-header__title";
+    headerTitle.textContent = selectedBranch
+      ? `Military Dashboard \u2014 ${selectedBranch}`
+      : "Military Dashboard";
+    const headerCount = document.createElement("div");
+    headerCount.className = "view-header__count";
+    headerCount.textContent = `${directives.length} directives \u00b7 ${press.length} press`;
+    header.append(headerTitle, headerCount);
     container.appendChild(header);
 
     if (directives.length === 0 && press.length === 0) {
-      container.innerHTML += `
-        <div class="empty">
-          <div class="empty__icon">🎖</div>
-          <div class="empty__text">No military data found</div>
-        </div>
-      `;
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      const emptyIcon = document.createElement("div");
+      emptyIcon.className = "empty__icon";
+      emptyIcon.textContent = "\uD83C\uDF96";
+      const emptyText = document.createElement("div");
+      emptyText.className = "empty__text";
+      emptyText.textContent = "No military data found";
+      empty.append(emptyIcon, emptyText);
+      container.appendChild(empty);
       return;
     }
 
@@ -102,20 +114,56 @@ export async function renderMilitaryView(container: HTMLElement): Promise<void> 
       card.className = "card";
       card.style.borderLeftColor = "var(--color-military)";
       card.style.borderLeftWidth = "3px";
-      card.innerHTML = `
-        <div class="card__header">
-          <div class="card__title">${d.directive_number ? `${d.directive_number}: ` : ""}${truncate(d.title, 100)}</div>
-          <span class="card__badge" style="background: ${statusColor(d.status)}30; color: ${statusColor(d.status)}">${d.status}</span>
-        </div>
-        ${d.summary ? `<div class="card__summary">${truncate(d.summary, 180)}</div>` : ""}
-        <div class="card__meta">
-          <span class="card__meta-item">Type: ${d.directive_type}</span>
-          <span class="card__meta-item">Effective: ${formatDate(d.effective_date)}</span>
-          ${d.supersedes ? `<span class="card__meta-item">Supersedes: ${d.supersedes}</span>` : ""}
-        </div>
-      `;
+
+      const cardHeader = document.createElement("div");
+      cardHeader.className = "card__header";
+
+      const cardTitle = document.createElement("div");
+      cardTitle.className = "card__title";
+      cardTitle.textContent = d.directive_number
+        ? `${d.directive_number}: ${truncate(d.title, 100)}`
+        : truncate(d.title, 100);
+
+      const badge = document.createElement("span");
+      badge.className = "card__badge";
+      badge.style.background = `${statusColor(d.status)}30`;
+      badge.style.color = statusColor(d.status);
+      badge.textContent = d.status;
+
+      cardHeader.append(cardTitle, badge);
+      card.appendChild(cardHeader);
+
+      if (d.summary) {
+        const summaryDiv = document.createElement("div");
+        summaryDiv.className = "card__summary";
+        summaryDiv.textContent = truncate(d.summary, 180);
+        card.appendChild(summaryDiv);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "card__meta";
+
+      const typeSpan = document.createElement("span");
+      typeSpan.className = "card__meta-item";
+      typeSpan.textContent = `Type: ${d.directive_type}`;
+      meta.appendChild(typeSpan);
+
+      const effectiveSpan = document.createElement("span");
+      effectiveSpan.className = "card__meta-item";
+      effectiveSpan.textContent = `Effective: ${formatDate(d.effective_date)}`;
+      meta.appendChild(effectiveSpan);
+
+      if (d.supersedes) {
+        const supersedesSpan = document.createElement("span");
+        supersedesSpan.className = "card__meta-item";
+        supersedesSpan.textContent = `Supersedes: ${d.supersedes}`;
+        meta.appendChild(supersedesSpan);
+      }
+
+      card.appendChild(meta);
+
       if (d.source_url) {
-        card.addEventListener("click", () => window.open(d.source_url!, "_blank"));
+        card.addEventListener("click", () => window.open(d.source_url!, "_blank", "noopener"));
       }
       grid.appendChild(card);
     }
@@ -125,19 +173,52 @@ export async function renderMilitaryView(container: HTMLElement): Promise<void> 
       card.className = "card";
       card.style.borderLeftColor = "var(--color-press)";
       card.style.borderLeftWidth = "3px";
-      card.innerHTML = `
-        <div class="card__header">
-          <div class="card__title">${truncate(p.title, 100)}</div>
-          ${p.event_type ? `<span class="card__badge" style="background: var(--color-press); color: #fff; font-size:9px">${p.event_type}</span>` : ""}
-        </div>
-        ${p.summary ? `<div class="card__summary">${truncate(p.summary, 180)}</div>` : ""}
-        <div class="card__meta">
-          <span class="card__meta-item">Source: ${p.source ?? "—"}</span>
-          <span class="card__meta-item">Published: ${formatDate(p.published_at)}</span>
-        </div>
-      `;
+
+      const cardHeader = document.createElement("div");
+      cardHeader.className = "card__header";
+
+      const cardTitle = document.createElement("div");
+      cardTitle.className = "card__title";
+      cardTitle.textContent = truncate(p.title, 100);
+
+      cardHeader.appendChild(cardTitle);
+
+      if (p.event_type) {
+        const badge = document.createElement("span");
+        badge.className = "card__badge";
+        badge.style.background = "var(--color-press)";
+        badge.style.color = "#fff";
+        badge.style.fontSize = "9px";
+        badge.textContent = p.event_type;
+        cardHeader.appendChild(badge);
+      }
+
+      card.appendChild(cardHeader);
+
+      if (p.summary) {
+        const summaryDiv = document.createElement("div");
+        summaryDiv.className = "card__summary";
+        summaryDiv.textContent = truncate(p.summary, 180);
+        card.appendChild(summaryDiv);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "card__meta";
+
+      const sourceSpan = document.createElement("span");
+      sourceSpan.className = "card__meta-item";
+      sourceSpan.textContent = `Source: ${p.source ?? "\u2014"}`;
+      meta.appendChild(sourceSpan);
+
+      const pubSpan = document.createElement("span");
+      pubSpan.className = "card__meta-item";
+      pubSpan.textContent = `Published: ${formatDate(p.published_at)}`;
+      meta.appendChild(pubSpan);
+
+      card.appendChild(meta);
+
       if (p.url) {
-        card.addEventListener("click", () => window.open(p.url!, "_blank"));
+        card.addEventListener("click", () => window.open(p.url!, "_blank", "noopener"));
       }
       grid.appendChild(card);
     }

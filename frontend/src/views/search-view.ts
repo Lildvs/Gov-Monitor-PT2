@@ -92,23 +92,36 @@ export async function renderSearchView(container: HTMLElement): Promise<void> {
 }
 
 function renderResults(container: HTMLElement, results: SearchResult[], query: string): void {
-  container.innerHTML = "";
+  container.replaceChildren();
 
   const header = document.createElement("div");
   header.className = "view-header";
-  header.innerHTML = `
-    <div class="view-header__title">Search Results for "${truncate(query, 40)}"</div>
-    <div class="view-header__count">${results.length} results</div>
-  `;
+
+  const headerTitle = document.createElement("div");
+  headerTitle.className = "view-header__title";
+  headerTitle.textContent = `Search Results for \u201c${truncate(query, 40)}\u201d`;
+
+  const headerCount = document.createElement("div");
+  headerCount.className = "view-header__count";
+  headerCount.textContent = `${results.length} results`;
+
+  header.append(headerTitle, headerCount);
   container.appendChild(header);
 
   if (results.length === 0) {
-    container.innerHTML += `
-      <div class="empty">
-        <div class="empty__icon">🔍</div>
-        <div class="empty__text">No results found</div>
-      </div>
-    `;
+    const empty = document.createElement("div");
+    empty.className = "empty";
+
+    const emptyIcon = document.createElement("div");
+    emptyIcon.className = "empty__icon";
+    emptyIcon.textContent = "\uD83D\uDD0D";
+
+    const emptyText = document.createElement("div");
+    emptyText.className = "empty__text";
+    emptyText.textContent = "No results found";
+
+    empty.append(emptyIcon, emptyText);
+    container.appendChild(empty);
     return;
   }
 
@@ -125,18 +138,44 @@ function renderResults(container: HTMLElement, results: SearchResult[], query: s
     card.style.borderLeftColor = color;
     card.style.borderLeftWidth = "3px";
 
-    card.innerHTML = `
-      <div class="card__header">
-        <div class="card__title">${truncate(r.title, 120)}</div>
-        <span class="card__badge" style="background: ${color}30; color: ${color}">${typeLabel}</span>
-      </div>
-      <div class="card__meta">
-        ${r.detail ? `<span class="card__meta-item">${r.detail}</span>` : ""}
-        ${r.extra ? `<span class="card__meta-item">${r.extra}</span>` : ""}
-        <span class="card__meta-item">${formatDate(r.created_at)}</span>
-      </div>
-    `;
+    const cardHeader = document.createElement("div");
+    cardHeader.className = "card__header";
 
+    const cardTitle = document.createElement("div");
+    cardTitle.className = "card__title";
+    cardTitle.textContent = truncate(r.title, 120);
+
+    const badge = document.createElement("span");
+    badge.className = "card__badge";
+    badge.style.background = `${color}30`;
+    badge.style.color = color;
+    badge.textContent = typeLabel;
+
+    cardHeader.append(cardTitle, badge);
+
+    const meta = document.createElement("div");
+    meta.className = "card__meta";
+
+    if (r.detail) {
+      const detailItem = document.createElement("span");
+      detailItem.className = "card__meta-item";
+      detailItem.textContent = r.detail;
+      meta.appendChild(detailItem);
+    }
+
+    if (r.extra) {
+      const extraItem = document.createElement("span");
+      extraItem.className = "card__meta-item";
+      extraItem.textContent = r.extra;
+      meta.appendChild(extraItem);
+    }
+
+    const dateItem = document.createElement("span");
+    dateItem.className = "card__meta-item";
+    dateItem.textContent = formatDate(r.created_at);
+    meta.appendChild(dateItem);
+
+    card.append(cardHeader, meta);
     grid.appendChild(card);
   }
 

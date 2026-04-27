@@ -16,69 +16,134 @@ function commentProgress(start: string | null, end: string | null): number | nul
   return Math.round(((now - s) / (e - s)) * 100);
 }
 
-function regDisplayTitle(a: RegulatoryAction): string {
+function populateDisplayTitle(titleEl: HTMLElement, a: RegulatoryAction): void {
   const abbr = a.jurisdiction_abbreviation;
   const suffix = abbr === "US" ? "US Fed" : (abbr ?? "");
 
   const prefix = a.docket_id ? `${a.docket_id}: ` : "";
-  const label = `${prefix}${truncate(a.title, 110)}`;
+  titleEl.textContent = `${prefix}${truncate(a.title, 110)}`;
 
-  return suffix ? `${label} <span class="timeline__jurisdiction">- ${suffix}</span>` : label;
+  if (suffix) {
+    const span = document.createElement("span");
+    span.className = "timeline__jurisdiction";
+    span.textContent = `- ${suffix}`;
+    titleEl.append(" ", span);
+  }
 }
 
 function buildTimelineItem(a: RegulatoryAction): HTMLElement {
-  const summaryHtml = a.summary
-    ? `<div class="timeline__summary">${truncate(a.summary, 200)}</div>`
-    : "";
-
-  const progress = commentProgress(a.comment_start_date, a.comment_end_date);
-  const progressHtml = progress !== null
-    ? `<div style="margin-top:8px">
-         <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text-muted);font-family:var(--font-mono);margin-bottom:2px">
-           <span>Comment Period</span>
-           <span>${progress}%</span>
-         </div>
-         <div style="background:var(--bg-hover);border-radius:3px;height:4px;overflow:hidden">
-           <div style="background:${progress >= 100 ? "var(--color-error)" : "var(--color-info)"};height:100%;width:${progress}%;transition:width 0.3s"></div>
-         </div>
-         <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--text-muted);font-family:var(--font-mono);margin-top:2px">
-           <span>${formatDate(a.comment_start_date)}</span>
-           <span>${formatDate(a.comment_end_date)}</span>
-         </div>
-       </div>`
-    : "";
-
-  const sourceLink = a.source_url
-    ? `<a href="${a.source_url}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:4px;color:var(--color-info);font-size:11px;text-decoration:none;margin-top:6px;font-family:var(--font-mono)">View Full Document \u2197</a>`
-    : "";
-
   const item = document.createElement("div");
   item.className = "timeline__item";
-  item.innerHTML = `
-    <div class="timeline__marker">
-      <div class="timeline__date"></div>
-      <div class="timeline__dot"></div>
-      <div class="timeline__line"></div>
-    </div>
-    <div class="timeline__content${a.source_url ? " timeline__content--linked" : ""}">
-      <div class="timeline__title">${regDisplayTitle(a)}</div>
-      ${summaryHtml}
-      <div class="timeline__meta">
-        <span class="card__badge" style="background: ${statusColor(a.status)}30; color: ${statusColor(a.status)}">${a.status}</span>
-        <span>${a.agency ?? "\u2014"}</span>
-        <span>${a.action_type ?? "\u2014"}</span>
-      </div>
-      ${progressHtml}
-      ${sourceLink}
-    </div>
-  `;
 
-  const dateEl = item.querySelector<HTMLElement>(".timeline__date");
-  if (dateEl) applyEventDate(dateEl, a.comment_end_date, a.created_at);
+  const marker = document.createElement("div");
+  marker.className = "timeline__marker";
+  const dateEl = document.createElement("div");
+  dateEl.className = "timeline__date";
+  const dot = document.createElement("div");
+  dot.className = "timeline__dot";
+  const line = document.createElement("div");
+  line.className = "timeline__line";
+  marker.append(dateEl, dot, line);
+
+  const content = document.createElement("div");
+  content.className = "timeline__content";
+  if (a.source_url) content.classList.add("timeline__content--linked");
+
+  const titleDiv = document.createElement("div");
+  titleDiv.className = "timeline__title";
+  populateDisplayTitle(titleDiv, a);
+  content.appendChild(titleDiv);
+
+  if (a.summary) {
+    const summaryDiv = document.createElement("div");
+    summaryDiv.className = "timeline__summary";
+    summaryDiv.textContent = truncate(a.summary, 200);
+    content.appendChild(summaryDiv);
+  }
+
+  const meta = document.createElement("div");
+  meta.className = "timeline__meta";
+  const badge = document.createElement("span");
+  badge.className = "card__badge";
+  badge.style.background = `${statusColor(a.status)}30`;
+  badge.style.color = statusColor(a.status);
+  badge.textContent = a.status;
+  const agencySpan = document.createElement("span");
+  agencySpan.textContent = a.agency ?? "\u2014";
+  const typeSpan = document.createElement("span");
+  typeSpan.textContent = a.action_type ?? "\u2014";
+  meta.append(badge, agencySpan, typeSpan);
+  content.appendChild(meta);
+
+  const progress = commentProgress(a.comment_start_date, a.comment_end_date);
+  if (progress !== null) {
+    const progressWrap = document.createElement("div");
+    progressWrap.style.marginTop = "8px";
+
+    const labelRow = document.createElement("div");
+    labelRow.style.display = "flex";
+    labelRow.style.justifyContent = "space-between";
+    labelRow.style.fontSize = "10px";
+    labelRow.style.color = "var(--text-muted)";
+    labelRow.style.fontFamily = "var(--font-mono)";
+    labelRow.style.marginBottom = "2px";
+    const labelLeft = document.createElement("span");
+    labelLeft.textContent = "Comment Period";
+    const labelRight = document.createElement("span");
+    labelRight.textContent = `${progress}%`;
+    labelRow.append(labelLeft, labelRight);
+
+    const barTrack = document.createElement("div");
+    barTrack.style.background = "var(--bg-hover)";
+    barTrack.style.borderRadius = "3px";
+    barTrack.style.height = "4px";
+    barTrack.style.overflow = "hidden";
+    const barFill = document.createElement("div");
+    barFill.style.background = progress >= 100 ? "var(--color-error)" : "var(--color-info)";
+    barFill.style.height = "100%";
+    barFill.style.width = `${progress}%`;
+    barFill.style.transition = "width 0.3s";
+    barTrack.appendChild(barFill);
+
+    const dateRow = document.createElement("div");
+    dateRow.style.display = "flex";
+    dateRow.style.justifyContent = "space-between";
+    dateRow.style.fontSize = "9px";
+    dateRow.style.color = "var(--text-muted)";
+    dateRow.style.fontFamily = "var(--font-mono)";
+    dateRow.style.marginTop = "2px";
+    const dateLeft = document.createElement("span");
+    dateLeft.textContent = formatDate(a.comment_start_date);
+    const dateRight = document.createElement("span");
+    dateRight.textContent = formatDate(a.comment_end_date);
+    dateRow.append(dateLeft, dateRight);
+
+    progressWrap.append(labelRow, barTrack, dateRow);
+    content.appendChild(progressWrap);
+  }
 
   if (a.source_url) {
-    const content = item.querySelector(".timeline__content");
-    content?.addEventListener("click", (e) => {
+    const link = document.createElement("a");
+    link.href = a.source_url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.style.display = "inline-flex";
+    link.style.alignItems = "center";
+    link.style.gap = "4px";
+    link.style.color = "var(--color-info)";
+    link.style.fontSize = "11px";
+    link.style.textDecoration = "none";
+    link.style.marginTop = "6px";
+    link.style.fontFamily = "var(--font-mono)";
+    link.textContent = "View Full Document \u2197";
+    content.appendChild(link);
+  }
+
+  item.append(marker, content);
+  applyEventDate(dateEl, a.comment_end_date, a.created_at);
+
+  if (a.source_url) {
+    content.addEventListener("click", (e) => {
       if ((e.target as HTMLElement).tagName === "A") return;
       window.open(a.source_url!, "_blank", "noopener");
     });
@@ -88,7 +153,10 @@ function buildTimelineItem(a: RegulatoryAction): HTMLElement {
 }
 
 export async function renderRegulatoryView(container: HTMLElement): Promise<void> {
-  container.innerHTML = '<div class="loading">Loading regulatory actions...</div>';
+  const initLoading = document.createElement("div");
+  initLoading.className = "loading";
+  initLoading.textContent = "Loading regulatory actions\u2026";
+  container.replaceChildren(initLoading);
 
   let selectedJurisdiction: number | null = null;
   let selectedScope: Scope = "all";
@@ -101,7 +169,10 @@ export async function renderRegulatoryView(container: HTMLElement): Promise<void
   }
 
   async function loadAndRender(): Promise<void> {
-    container.innerHTML = '<div class="loading">Loading regulatory actions...</div>';
+    const reloading = document.createElement("div");
+    reloading.className = "loading";
+    reloading.textContent = "Loading regulatory actions\u2026";
+    container.replaceChildren(reloading);
 
     let actions: RegulatoryAction[] = [];
     let totalCount = 0;
@@ -126,7 +197,7 @@ export async function renderRegulatoryView(container: HTMLElement): Promise<void
       /* empty */
     }
 
-    container.innerHTML = "";
+    container.replaceChildren();
 
     const filterBar = document.createElement("div");
     filterBar.className = "filter-bar";
@@ -143,7 +214,10 @@ export async function renderRegulatoryView(container: HTMLElement): Promise<void
 
     const jSelect = document.createElement("select");
     jSelect.className = "filter-bar__select";
-    jSelect.innerHTML = '<option value="">All Jurisdictions</option>';
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = "All Jurisdictions";
+    jSelect.appendChild(defaultOpt);
     for (const j of jurisdictions) {
       const o = document.createElement("option");
       o.value = String(j.id);
@@ -161,10 +235,12 @@ export async function renderRegulatoryView(container: HTMLElement): Promise<void
 
     const header = document.createElement("div");
     header.className = "view-header";
+    const headerTitle = document.createElement("div");
+    headerTitle.className = "view-header__title";
+    headerTitle.textContent = "Regulatory Actions";
     const countEl = document.createElement("span");
     countEl.className = "view-header__count";
-    header.innerHTML = '<div class="view-header__title">Regulatory Actions</div>';
-    header.appendChild(countEl);
+    header.append(headerTitle, countEl);
     container.appendChild(header);
 
     function updateCountLabel(): void {
@@ -177,12 +253,16 @@ export async function renderRegulatoryView(container: HTMLElement): Promise<void
     updateCountLabel();
 
     if (actions.length === 0) {
-      container.innerHTML += `
-        <div class="empty">
-          <div class="empty__icon">\u2696</div>
-          <div class="empty__text">No regulatory actions found</div>
-        </div>
-      `;
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      const emptyIcon = document.createElement("div");
+      emptyIcon.className = "empty__icon";
+      emptyIcon.textContent = "\u2696";
+      const emptyText = document.createElement("div");
+      emptyText.className = "empty__text";
+      emptyText.textContent = "No regulatory actions found";
+      empty.append(emptyIcon, emptyText);
+      container.appendChild(empty);
       return;
     }
 
