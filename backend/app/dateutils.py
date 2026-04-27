@@ -15,7 +15,6 @@ import re
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, time, timezone
 from email.utils import parsedate_to_datetime
-from time import struct_time
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -163,42 +162,9 @@ def parse_us_human_date(text: str | None) -> datetime | None:
     return from_date_only(dt.date())
 
 
-def parse_event_date(value: Any, hints: Mapping[str, Any] | None = None) -> datetime | None:
-    """Polymorphic dispatcher.
-
-    Accepts string (ISO/date-only), ``datetime``, ``date``, ``struct_time``,
-    or feedparser-entry-like mapping. ``hints`` may carry ``{"formats": [...]}``
-    to force HTML-style parsing of a string value.
-    """
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return to_naive_utc(value) if value.tzinfo else value
-    if isinstance(value, date):
-        return from_date_only(value)
-    if isinstance(value, struct_time):
-        try:
-            return datetime(*value[:6])
-        except (TypeError, ValueError):
-            return None
-    if isinstance(value, Mapping) or hasattr(value, "get"):
-        return parse_rss_event_date(value)
-    if isinstance(value, str):
-        if hints and "formats" in hints:
-            return parse_html_event_date(value, hints["formats"])
-        return parse_iso_event_date(value)
-    if isinstance(value, tuple) and len(value) >= 6:
-        try:
-            return datetime(*value[:6])
-        except (TypeError, ValueError):
-            return None
-    return None
-
-
 __all__ = [
     "UTC",
     "from_date_only",
-    "parse_event_date",
     "parse_html_event_date",
     "parse_iso_event_date",
     "parse_rss_event_date",

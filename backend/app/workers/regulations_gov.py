@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
 
 import httpx
 from sqlalchemy import select
@@ -23,11 +22,6 @@ BASE_URL = "https://api.regulations.gov/v4"
 DOCUMENTS_URL = f"{BASE_URL}/documents"
 DOCKETS_URL = f"{BASE_URL}/dockets"
 COMMENTS_URL = f"{BASE_URL}/comments"
-
-
-def _parse_date(val: str | None) -> datetime | None:
-    """Wrap shared parser; converts ``Z``-suffixed and offset-aware ISO to naive UTC."""
-    return parse_iso_event_date(val)
 
 
 class RegulationsGovWorker(BaseWorker):
@@ -131,8 +125,8 @@ class RegulationsGovWorker(BaseWorker):
                         action_type=doc_type,
                         title=str(attrs.get("title", "(no title)")),
                         summary=attrs.get("summary") or attrs.get("objectId"),
-                        comment_start_date=_parse_date(attrs.get("commentStartDate")),
-                        comment_end_date=_parse_date(attrs.get("commentEndDate")),
+                        comment_start_date=parse_iso_event_date(attrs.get("commentStartDate")),
+                        comment_end_date=parse_iso_event_date(attrs.get("commentEndDate")),
                         source_url=source_url,
                         status=status,
                     )
@@ -205,8 +199,8 @@ class RegulationsGovWorker(BaseWorker):
                     elif docket_type == "Nonrulemaking":
                         status = "nonrulemaking"
 
-                    effective_date = _parse_date(attrs.get("effectiveDate"))
-                    modify_date = _parse_date(attrs.get("lastModifiedDate"))
+                    effective_date = parse_iso_event_date(attrs.get("effectiveDate"))
+                    modify_date = parse_iso_event_date(attrs.get("lastModifiedDate"))
 
                     if existing is not None:
                         if abstract and not existing.summary:
@@ -294,7 +288,7 @@ class RegulationsGovWorker(BaseWorker):
 
                     title = str(attrs.get("title", "(no title)"))
                     body = attrs.get("comment") or attrs.get("summary")
-                    posted = _parse_date(attrs.get("postedDate"))
+                    posted = parse_iso_event_date(attrs.get("postedDate"))
                     url = f"https://www.regulations.gov/comment/{comment_id}"
 
                     pe = PressEvent(

@@ -38,16 +38,6 @@ RATE_LIMIT_SLEEP = 0.5
 MAX_BILL_DETAIL_PER_POLL = 10
 
 
-def _parse_dt(value: str | None) -> datetime | None:
-    """Return a timezone-naive UTC datetime, or None on failure.
-
-    Thin wrapper around the shared ``parse_iso_event_date`` so all
-    Congress.gov ISO timestamps share normalization semantics with the rest
-    of the collectors (date-only -> noon UTC, aware -> naive UTC).
-    """
-    return parse_iso_event_date(value)
-
-
 def _current_congress() -> int:
     return ((datetime.now().year - 1789) // 2) + 1
 
@@ -235,11 +225,11 @@ class CongressWorker(BaseWorker):
                 latest_action_date: datetime | None = None
                 latest_action_text: str | None = None
                 if isinstance(last_action_obj, dict):
-                    latest_action_date = _parse_dt(last_action_obj.get("actionDate"))
+                    latest_action_date = parse_iso_event_date(last_action_obj.get("actionDate"))
                     latest_action_text = last_action_obj.get("text")
 
                 last_action = latest_action_date or (
-                    _parse_dt(update_raw) if isinstance(update_raw, str) else None
+                    parse_iso_event_date(update_raw) if isinstance(update_raw, str) else None
                 )
                 # The bills LIST response usually omits ``introducedDate`` (it
                 # only appears on the per-bill detail endpoint). Fall back to
@@ -247,8 +237,8 @@ class CongressWorker(BaseWorker):
                 # the detail-fetch top-up below will correct the value for new
                 # rows when the budget allows.
                 introduced = (
-                    _parse_dt(raw.get("introducedDate"))
-                    or _parse_dt(raw.get("introduced_date"))
+                    parse_iso_event_date(raw.get("introducedDate"))
+                    or parse_iso_event_date(raw.get("introduced_date"))
                     or latest_action_date
                 )
                 origin = raw.get("originChamber") or raw.get("originChamberCode")
@@ -350,7 +340,7 @@ class CongressWorker(BaseWorker):
                 detail = await self._api_get(client, detail_path)
                 bill_detail = detail.get("bill") if isinstance(detail, dict) else None
                 if isinstance(bill_detail, dict):
-                    introduced = _parse_dt(bill_detail.get("introducedDate"))
+                    introduced = parse_iso_event_date(bill_detail.get("introducedDate"))
                     if introduced and bill_row.introduced_date != introduced:
                         bill_row.introduced_date = introduced
 
@@ -369,7 +359,7 @@ class CongressWorker(BaseWorker):
                     if not isinstance(action, dict):
                         continue
                     a_text = action.get("text") or ""
-                    a_date = _parse_dt(action.get("actionDate"))
+                    a_date = parse_iso_event_date(action.get("actionDate"))
                     if not a_text:
                         continue
                     existing = (await session.execute(
@@ -452,7 +442,7 @@ class CongressWorker(BaseWorker):
 
                 latest = raw.get("latestAction")
                 if isinstance(latest, dict):
-                    action_dt = _parse_dt(latest.get("actionDate"))
+                    action_dt = parse_iso_event_date(latest.get("actionDate"))
                     if action_dt and (
                         bill.last_action_date is None
                         or action_dt > bill.last_action_date
@@ -691,7 +681,7 @@ class CongressWorker(BaseWorker):
                     source_id=source_id,
                     committee=committee_name,
                     title=str(title),
-                    testimony_date=_parse_dt(raw.get("date")),
+                    testimony_date=parse_iso_event_date(raw.get("date")),
                     source_url=hearing_url,
                 )
                 session.add(testimony)
@@ -742,13 +732,13 @@ class CongressWorker(BaseWorker):
                     description.split(",")[0].strip() if description else "Unknown"
                 ) or "Unknown"
 
-                received = _parse_dt(raw.get("receivedDate"))
+                received = parse_iso_event_date(raw.get("receivedDate"))
                 action_date = received
                 action_text: str | None = None
                 latest = raw.get("latestAction")
                 if isinstance(latest, dict):
                     action_text = latest.get("text") or latest.get("description")
-                    la_dt = _parse_dt(latest.get("actionDate"))
+                    la_dt = parse_iso_event_date(latest.get("actionDate"))
                     if la_dt:
                         action_date = la_dt
 
@@ -806,7 +796,7 @@ class CongressWorker(BaseWorker):
                     continue
 
                 topic = raw.get("topic") or raw.get("title") or "(no title)"
-                transmitted = _parse_dt(
+                transmitted = parse_iso_event_date(
                     raw.get("transmittedDate") or raw.get("dateTransmitted"),
                 )
 
@@ -896,7 +886,7 @@ class CongressWorker(BaseWorker):
                     source="Congressional Record",
                     event_type="congressional_record",
                     title=title,
-                    published_at=_parse_dt(issue_date) if issue_date else None,
+                    published_at=parse_iso_event_date(issue_date) if issue_date else None,
                     url=url,
                     source_id=source_id,
                 )
