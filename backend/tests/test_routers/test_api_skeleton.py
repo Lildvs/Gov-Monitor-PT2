@@ -104,7 +104,18 @@ async def test_stats(client):
     resp = await client.get("/stats/")
     assert resp.status_code == 200
     data = resp.json()
-    assert "bills_introduced_week" in data or "bills_week" in data or isinstance(data, dict)
+    for key in (
+        "bills",
+        "executive_orders",
+        "regulatory_actions",
+        "guidance_documents",
+        "judicial_decisions",
+        "press_events",
+        "interviews",
+        "jurisdictions",
+        "organizations",
+    ):
+        assert key in data, f"missing expected key {key!r} in stats response"
 
 
 @pytest.mark.asyncio
