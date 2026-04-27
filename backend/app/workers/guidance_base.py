@@ -352,7 +352,8 @@ class BaseGuidanceWorker(BaseWorker):
 
         try:
             ctx = await self._ensure_browser()
-        except Exception:
+        except Exception as exc:
+            logger.warning("fetch_rendered failed: %s", exc)
             return None
 
         wait_until = wait_until or self.render_wait_until
@@ -376,8 +377,8 @@ class BaseGuidanceWorker(BaseWorker):
             if page is not None:
                 try:
                     await page.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("page close failed: %s", exc)
 
     # Helpers -------------------------------------------------------------
 

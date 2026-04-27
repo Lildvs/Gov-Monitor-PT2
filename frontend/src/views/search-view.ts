@@ -21,7 +21,7 @@ const TYPE_LABELS: Record<string, string> = {
   regulatory_action: "Regulatory",
   judicial_decision: "Judicial",
   press_event: "Press",
-  interview: "Interview",
+  interview: "Testimonies",
   guidance_document: "Guidance",
   military_directive: "Directive",
   contract_award: "Contract",

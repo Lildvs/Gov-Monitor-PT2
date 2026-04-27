@@ -337,7 +337,7 @@ class StealthBrowser:
                     rss_mb, cls._MEM_SOFT_LIMIT_MB,
                 )
         except ImportError:
-            pass
+            logger.info("psutil not installed; memory guard disabled")
         return True
 
     # ------------------------------------------------------------------
