@@ -122,7 +122,6 @@ async def detect_bill_references(
 
     detected: list[dict] = []
     for prefix, number in matches:
-        normalized = f"{prefix.replace('.', '').replace(' ', '').upper()} {number}"
         pattern = f"%{number}%"
         result = await db.execute(
             select(Bill.id, Bill.bill_number, Bill.title).where(

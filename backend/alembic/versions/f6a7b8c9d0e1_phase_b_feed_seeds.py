@@ -42,7 +42,6 @@ from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "f6a7b8c9d0e1"
 down_revision: str | None = "e5f6a7b8c9d0"

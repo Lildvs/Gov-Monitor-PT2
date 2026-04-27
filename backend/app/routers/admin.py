@@ -8,7 +8,7 @@ from datetime import date, datetime
 import redis.asyncio as aioredis
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.config import settings
 from app.database import async_session
@@ -101,7 +101,7 @@ async def confirm_governor(body: GovernorConfirmRequest):
             )
 
         old_governor = config.governor_history[-2].name if len(config.governor_history) >= 2 else None
-        unknown_pattern = f"Unknown (post-%"
+        unknown_pattern = "Unknown (post-%"
 
         press_result = await db.execute(
             select(PressEvent).where(

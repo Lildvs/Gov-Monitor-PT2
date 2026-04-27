@@ -23,7 +23,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup
 
 from app.dateutils import parse_iso_event_date
 from app.workers.guidance_base import BaseGuidanceWorker

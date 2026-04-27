@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.workers.legiscan import LegiScanWorker, MAX_MASTERLIST_STATES_PER_POLL, ALL_STATE_ABBRS as LS_STATES
+from app.workers.legiscan import LegiScanWorker, ALL_STATE_ABBRS as LS_STATES
 from app.workers.openstates import OpenStatesWorker, ALL_STATE_ABBRS as OS_STATES, BILLS_PER_STATE, RATE_LIMIT_DELAY
 from app.config import settings
 
@@ -24,9 +24,6 @@ async def bulk_legiscan():
         return
 
     import httpx
-    from app.database import async_session
-    from sqlalchemy import select
-    from app.models.jurisdiction import Jurisdiction
 
     jurisdiction_map = await worker._build_jurisdiction_map()
     states = [s.upper() for s in LS_STATES]

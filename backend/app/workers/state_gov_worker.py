@@ -9,7 +9,6 @@ import logging
 import math
 import re
 from datetime import datetime
-from typing import Any
 
 import feedparser
 import httpx
@@ -19,7 +18,6 @@ from app.database import async_session
 from app.dateutils import parse_rss_event_date, parse_us_human_date
 from app.models.executive_order import ExecutiveOrder
 from app.models.guidance_document import GuidanceDocument
-from app.models.interview import Interview
 from app.models.judicial_decision import JudicialDecision
 from app.models.jurisdiction import Jurisdiction
 from app.models.press_event import PressEvent

@@ -8,6 +8,7 @@ self-healing reconciliation, and governor transition auto-detection from titles.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import logging
 import re
@@ -371,9 +372,7 @@ class GovernorScraperWorker(BaseWorker):
         Skips fallback for RSS-mode states where the index URL is the feed
         URL itself (no HTML page to scrape with existing selectors).
         """
-        try:
-            from playwright.async_api import async_playwright  # noqa: F811
-        except ImportError:
+        if importlib.util.find_spec("playwright") is None:
             return None
 
         target_url = (
@@ -871,9 +870,7 @@ class GovernorScraperWorker(BaseWorker):
         eo_mode: bool = False,
     ) -> list[dict] | None:
         """Fetch items using Playwright headless browser with stealth."""
-        try:
-            from playwright.async_api import async_playwright  # noqa: F811
-        except ImportError:
+        if importlib.util.find_spec("playwright") is None:
             logger.error(
                 "playwright not installed — cannot scrape %s", config.state_abbr,
             )

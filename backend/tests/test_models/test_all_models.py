@@ -1,12 +1,12 @@
 import pytest
 from sqlalchemy import select, inspect
 
-from app.models import *  # imports all 21 model classes
+import app.models  # noqa: F401 — registers all model classes with SQLAlchemy
 
 
 @pytest.mark.asyncio
-async def test_all_21_tables_created(db_engine):
-    """Verify all 21 tables exist after create_all."""
+async def test_all_tables_created(db_engine):
+    """Verify all expected tables exist after create_all."""
     async with db_engine.connect() as conn:
         table_names = await conn.run_sync(
             lambda sync_conn: inspect(sync_conn).get_table_names()

@@ -21,16 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
 if TYPE_CHECKING:
-    from app.models.contract_award import ContractAward
-    from app.models.executive_order import ExecutiveOrder
-    from app.models.foia_release import FoiaRelease
-    from app.models.guidance_document import GuidanceDocument
-    from app.models.interview import Interview
-    from app.models.military_directive import MilitaryDirective
-    from app.models.official import Official
-    from app.models.personnel_action import PersonnelAction
-    from app.models.press_event import PressEvent
-    from app.models.regulatory_action import RegulatoryAction
+    pass
 
 
 class Organization(Base):

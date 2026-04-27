@@ -32,9 +32,9 @@ import httpx
 import redis.asyncio as aioredis
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
-warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-
 from app.config import settings
+
+warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 logger = logging.getLogger(__name__)
 

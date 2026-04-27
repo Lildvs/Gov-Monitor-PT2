@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 from app.dateutils import parse_rss_event_date
 from app.workers.foia_worker import FoiaWorker, _entry_id, FOIA_FEEDS
 from app.workers.base import BaseWorker

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
-import httpx
 
 from app.workers.base import BaseWorker
 from app.workers.regulations_gov import RegulationsGovWorker

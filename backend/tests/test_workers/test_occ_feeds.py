@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from app.workers.occ_feeds import (
-    OCC_FEEDS,
     OCC_ORG_NAME,
     OccFeedsWorker,
     _occ_external_id,
