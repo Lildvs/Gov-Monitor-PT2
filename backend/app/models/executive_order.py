@@ -30,6 +30,7 @@ class ExecutiveOrder(Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     signing_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    publication_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     federal_register_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(
         String(50),

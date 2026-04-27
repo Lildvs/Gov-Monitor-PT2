@@ -21,9 +21,29 @@ def _drop_postgres_only_bill_fts_index() -> None:
     table.indexes.difference_update(to_drop)
 
 
+def _coerce_postgres_only_types() -> None:
+    """Swap PostgreSQL-only column types for SQLite-compatible variants.
+
+    Currently only ``organization_feeds.parser_config`` (JSONB) and any
+    other JSONB columns we add later. This is one-time monkeypatching of
+    the SQLAlchemy ``Type`` so the ``Base.metadata.create_all`` step in
+    the engine fixture can succeed against in-memory SQLite.
+    """
+    from sqlalchemy import JSON
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from app.database import Base
+
+    for table in Base.metadata.tables.values():
+        for col in table.columns:
+            if isinstance(col.type, JSONB):
+                col.type = JSON()
+
+
 @pytest_asyncio.fixture
 async def engine():
     _drop_postgres_only_bill_fts_index()
+    _coerce_postgres_only_types()
     eng = create_async_engine(
         "sqlite+aiosqlite://",
         connect_args={"check_same_thread": False},

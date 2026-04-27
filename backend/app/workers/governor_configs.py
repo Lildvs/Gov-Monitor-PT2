@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import date
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +52,8 @@ class StateScraperConfig:
     eo_url_selector: str | None = None
     eo_date_format: str | None = None
     eo_discovery_url: str | None = None
+    feed_api_path: str | None = None
+    eo_feed_api_path: str | None = None
     contentdm_url: str | None = None
     aspnet_form_url: str | None = None
     aspnet_form_params: dict[str, str] | None = None
@@ -62,6 +67,8 @@ class StateScraperConfig:
     def governor_for_date(self, dt: date) -> str:
         for term in reversed(self.governor_history):
             if dt >= term.start:
+                if term.end is not None and dt > term.end and term is self.governor_history[-1]:
+                    return f"Unknown (post-{term.name})"
                 return term.name
         return self.governor_history[0].name
 
@@ -235,16 +242,15 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         ],
         term_years=4,
         base_domain="governor.ky.gov",
-        index_url_pattern="https://governor.ky.gov/feed",
+        index_url_pattern="https://governor.ky.gov/news",
         is_year_segmented=False,
         crawl_delay=3.0,
-        item_selector="article",
-        title_selector="h2 a",
-        date_selector="time",
-        url_selector="h2 a",
+        item_selector="article, .news-item, li, .card",
+        title_selector="h2 a, h3 a, a",
+        date_selector="time, .date, span.date",
+        url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
-        parse_mode="rss",
-        feed_url="https://governor.ky.gov/feed",
+        parse_mode="browser",
         eo_index_url="https://web.sos.ky.gov/execjournal/jrnl.aspx",
         eo_parse_mode="aspnet_form",
         aspnet_form_url="https://web.sos.ky.gov/execjournal/jrnl.aspx",
@@ -258,7 +264,7 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
             "btnSearch": "Search",
         },
         eo_date_format="%m/%d/%y",
-        notes="Press via RSS, EOs via ASP.NET form POST to Secretary of State",
+        notes="RSS discontinued. Browser mode for JS-rendered press page. EOs via ASP.NET form POST.",
     ),
     "NM": StateScraperConfig(
         state_abbr="NM",
@@ -364,16 +370,17 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         ],
         term_years=4,
         base_domain="gov.louisiana.gov",
-        index_url_pattern="https://gov.louisiana.gov/news?pn=1&cat=&y=&q=",
+        index_url_pattern="https://gov.louisiana.gov/index.cfm/newsroom/home",
         is_year_segmented=False,
         crawl_delay=3.0,
-        item_selector="div.news-item, article",
-        title_selector="a, h2 a, h3 a",
+        item_selector="article, .news-item, li, .card",
+        title_selector="h2 a, h3 a, a",
         date_selector="time, .date, span.date",
-        url_selector="a",
+        url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
+        parse_mode="browser",
         skip_eo=True,
-        notes="Press via HTML scrape; EOs skipped (sidebar note). No dedicated EO page found.",
+        notes="ColdFusion site, JS-rendered. URL changed. EOs skipped (no dedicated page).",
     ),
     # ---- Group 2: Verified HTML pages (21 states) ----
     "AZ": StateScraperConfig(
@@ -387,8 +394,10 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         date_selector="time, .date, span.date",
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
+        parse_mode="browser",
         eo_index_url="https://azgovernor.gov/executive-orders",
-        eo_parse_mode="html",
+        eo_parse_mode="browser",
+        notes="Site blocks bots. Browser mode required.",
     ),
     "AR": StateScraperConfig(
         state_abbr="AR", state_name="Arkansas",
@@ -416,7 +425,11 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
         eo_index_url="https://www.colorado.gov/governor/executive-orders",
-        eo_parse_mode="html",
+        eo_parse_mode="browser",
+        notes=(
+            "Press: HTML index; colorado.gov blocks non-browser user agents (use shared HTTP headers). "
+            "EO index still uses browser mode."
+        ),
     ),
     "CT": StateScraperConfig(
         state_abbr="CT", state_name="Connecticut",
@@ -478,17 +491,17 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         state_abbr="ME", state_name="Maine",
         governor_history=[GovernorTerm("Janet Mills", "2019-01-02", "2027-01-06")],
         term_years=4, base_domain="www.maine.gov",
-        index_url_pattern="https://www.maine.gov/governor/mills/news",
+        index_url_pattern="https://www.maine.gov/governor/mills/newsroom",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article, .views-row, li",
-        title_selector="h2 a, h3 a, a",
-        date_selector="time, .date, span.date",
-        url_selector="h2 a, h3 a, a",
+        item_selector=".views-row",
+        title_selector="h3.news-title a, a",
+        date_selector=".datetime, time, .date",
+        url_selector="h3.news-title a, a",
         date_format="%B %d, %Y",
-        feed_url="https://www.maine.gov/tools/feeds/Governor+Press+Releases.rss",
-        parse_mode="rss",
+        parse_mode="html",
         eo_index_url="https://www.maine.gov/governor/mills/official_documents",
         eo_parse_mode="html",
+        notes="RSS feed discontinued. Switched to HTML scraping of Drupal newsroom.",
     ),
     "MO": StateScraperConfig(
         state_abbr="MO", state_name="Missouri",
@@ -508,26 +521,28 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         state_abbr="MT", state_name="Montana",
         governor_history=[GovernorTerm("Greg Gianforte", "2021-01-04", "2029-01-06")],
         term_years=4, base_domain="governor.mt.gov",
-        index_url_pattern="https://governor.mt.gov/news",
+        index_url_pattern="https://governor.mt.gov/newsroom/NewsReleases",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article, .news-item, li",
+        item_selector="article, .news-item, li, .card",
         title_selector="h2 a, h3 a, a",
         date_selector="time, .date, span.date",
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
+        parse_mode="browser",
         eo_index_url="https://governor.mt.gov/executive-orders",
         eo_parse_mode="html",
+        notes="JS-rendered site. URL changed from /news to /newsroom/NewsReleases.",
     ),
     "NE": StateScraperConfig(
         state_abbr="NE", state_name="Nebraska",
         governor_history=[GovernorTerm("Jim Pillen", "2023-01-05", "2027-01-07")],
         term_years=4, base_domain="governor.nebraska.gov",
-        index_url_pattern="https://governor.nebraska.gov/press",
+        index_url_pattern="https://governor.nebraska.gov/press-releases",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article, .views-row, li",
-        title_selector="h2 a, h3 a, a",
-        date_selector="time, .date, span.date",
-        url_selector="h2 a, h3 a, a",
+        item_selector=".views-row",
+        title_selector="h3 a, a",
+        date_selector=".field-content, time, span",
+        url_selector="h3 a, a",
         date_format="%B %d, %Y",
         eo_index_url="https://govdocs.nebraska.gov/docs/pilot/pubs/eoindex.html",
         eo_parse_mode="html",
@@ -536,25 +551,26 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         eo_date_selector="td:nth-child(3)",
         eo_url_selector="td a",
         eo_date_format="%m/%d/%y",
+        notes="Drupal site. URL changed from /press to /press-releases.",
     ),
     "NV": StateScraperConfig(
         state_abbr="NV", state_name="Nevada",
         governor_history=[GovernorTerm("Joe Lombardo", "2023-01-02", "2027-01-04")],
         term_years=4, base_domain="gov.nv.gov",
-        index_url_pattern="https://gov.nv.gov/Newsroom/",
+        index_url_pattern="https://gov.nv.gov/Newsroom/PRs/news-releases/",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article, .views-row, li, .card",
-        title_selector="h2 a, h3 a, a",
-        date_selector="time, .date, span.date",
-        url_selector="h2 a, h3 a, a",
+        item_selector="div.p-md-2.bg-light",
+        title_selector="h2 a",
+        date_selector="p strong",
+        url_selector="h2 a",
         date_format="%B %d, %Y",
-        feed_url="https://gov.nv.gov/feed/",
-        parse_mode="rss",
+        parse_mode="html",
         eo_index_url="https://gov.nv.gov/Newsroom/ExecOrders/Executive-Orders/",
         eo_parse_mode="html",
         eo_item_selector="h3, .eo-item, article",
         eo_title_selector="a",
         eo_url_selector="a",
+        notes="RSS feed discontinued. HTML scraping of press releases page.",
     ),
     "NY": StateScraperConfig(
         state_abbr="NY", state_name="New York",
@@ -602,32 +618,36 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         state_abbr="OK", state_name="Oklahoma",
         governor_history=[GovernorTerm("Kevin Stitt", "2019-01-14", "2027-01-11")],
         term_years=4, base_domain="www.governor.ok.gov",
-        index_url_pattern="https://www.governor.ok.gov/news",
+        index_url_pattern="https://www.governor.ok.gov/newsroom",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article, .views-row, li",
-        title_selector="h2 a, h3 a, a",
+        item_selector="div.image, article, .news-item, li",
+        title_selector="span.cmp-image__title a, h2 a, h3 a, a",
         date_selector="time, .date, span.date",
-        url_selector="h2 a, h3 a, a",
+        url_selector="span.cmp-image__title a, h2 a, h3 a, a",
         date_format="%B %d, %Y",
+        parse_mode="browser",
         eo_index_url="https://sos.ok.gov/gov/execorders.aspx",
         eo_parse_mode="html",
         eo_item_selector="table tr, li",
         eo_title_selector="a",
         eo_url_selector="a",
+        notes="AEM CMS. URL changed from /news to /newsroom. Browser mode for JS rendering.",
     ),
     "OR": StateScraperConfig(
         state_abbr="OR", state_name="Oregon",
         governor_history=[GovernorTerm("Tina Kotek", "2023-01-09", "2027-01-11")],
-        term_years=4, base_domain="www.oregon.gov",
-        index_url_pattern="https://www.oregon.gov/gov/Pages/news.aspx",
+        term_years=4, base_domain="apps.oregon.gov",
+        index_url_pattern="https://apps.oregon.gov/oregon-newsroom/OR/GOV/Posts",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article, .views-row, li, .ms-rtestate-field li",
+        item_selector="article, .news-item, li, .card",
         title_selector="h2 a, h3 a, a",
         date_selector="time, .date, span.date",
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
+        parse_mode="browser",
         eo_index_url="https://www.oregon.gov/gov/admin/pages/executive-orders.aspx",
         eo_parse_mode="html",
+        notes="Moved to new platform at apps.oregon.gov. SPA, needs browser mode.",
     ),
     "RI": StateScraperConfig(
         state_abbr="RI", state_name="Rhode Island",
@@ -690,23 +710,23 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         state_abbr="ID", state_name="Idaho",
         governor_history=[GovernorTerm("Brad Little", "2019-01-07", "2027-01-04")],
         term_years=4, base_domain="gov.idaho.gov",
-        index_url_pattern="https://gov.idaho.gov/feed/",
+        index_url_pattern="https://gov.idaho.gov/pressrelease/",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article",
-        title_selector="h2 a",
-        date_selector="time",
-        url_selector="h2 a",
+        item_selector="h3.press",
+        title_selector="a",
+        date_selector="em",
+        url_selector="a",
         date_format="%B %d, %Y",
-        parse_mode="rss",
-        feed_url="https://gov.idaho.gov/feed/",
+        parse_mode="html",
         eo_index_url="https://gov.idaho.gov/executive-orders/",
         eo_parse_mode="html",
+        notes="RSS returns 403. WordPress HTML press release archive.",
     ),
     "IA": StateScraperConfig(
         state_abbr="IA", state_name="Iowa",
         governor_history=[GovernorTerm("Kim Reynolds", "2017-05-24", "2027-01-15")],
         term_years=4, base_domain="governor.iowa.gov",
-        index_url_pattern="https://governor.iowa.gov/feed/",
+        index_url_pattern="https://governor.iowa.gov/news/all/all/all/rss.xml",
         is_year_segmented=False, crawl_delay=3.0,
         item_selector="article",
         title_selector="h2 a",
@@ -714,15 +734,16 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         url_selector="h2 a",
         date_format="%B %d, %Y",
         parse_mode="rss",
-        feed_url="https://governor.iowa.gov/feed/",
+        feed_url="https://governor.iowa.gov/news/all/all/all/rss.xml",
         eo_index_url="https://governor.iowa.gov/meet-governor-kim-reynolds/executive-orders",
         eo_parse_mode="html",
+        notes="Drupal RSS feed. Old WordPress /feed/ discontinued.",
     ),
     "MD": StateScraperConfig(
         state_abbr="MD", state_name="Maryland",
         governor_history=[GovernorTerm("Wes Moore", "2023-01-18", "2027-01-20")],
         term_years=4, base_domain="governor.maryland.gov",
-        index_url_pattern="https://governor.maryland.gov/feed/",
+        index_url_pattern="https://governor.maryland.gov/_layouts/15/MD.SharePoint.ToolKit.News/Rss.aspx?site=%2fnews%2fpress",
         is_year_segmented=False, crawl_delay=3.0,
         item_selector="article",
         title_selector="h2 a",
@@ -730,9 +751,10 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         url_selector="h2 a",
         date_format="%B %d, %Y",
         parse_mode="rss",
-        feed_url="https://governor.maryland.gov/feed/",
+        feed_url="https://governor.maryland.gov/_layouts/15/MD.SharePoint.ToolKit.News/Rss.aspx?site=%2fnews%2fpress",
         eo_index_url="https://governor.maryland.gov/news/Pages/executive-orders.aspx",
         eo_parse_mode="html",
+        notes="SharePoint RSS feed. Old WordPress feed discontinued.",
     ),
     "MI": StateScraperConfig(
         state_abbr="MI", state_name="Michigan",
@@ -752,96 +774,97 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         state_abbr="OH", state_name="Ohio",
         governor_history=[GovernorTerm("Mike DeWine", "2019-01-14", "2027-01-11")],
         term_years=4, base_domain="governor.ohio.gov",
-        index_url_pattern="https://governor.ohio.gov/media/news-and-press-releases",
+        index_url_pattern="https://governor.ohio.gov/wps/portal/gov/governor/media/news-and-media",
         is_year_segmented=False, crawl_delay=3.0,
         item_selector="article, .views-row, li, .card",
         title_selector="h2 a, h3 a, a",
         date_selector="time, .date, span.date",
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
-        eo_index_url="https://governor.ohio.gov/media/executive-orders",
-        eo_parse_mode="html",
+        parse_mode="browser",
+        eo_index_url="https://governor.ohio.gov/wps/portal/gov/governor/media/executive-orders",
+        eo_parse_mode="browser",
+        notes="IBM WebSphere Portal. URL changed. JS-rendered, needs browser mode.",
     ),
     "SC": StateScraperConfig(
         state_abbr="SC", state_name="South Carolina",
         governor_history=[GovernorTerm("Henry McMaster", "2017-01-24", "2027-01-13")],
         term_years=4, base_domain="governor.sc.gov",
-        index_url_pattern="https://governor.sc.gov/feed/",
+        index_url_pattern="https://governor.sc.gov/news",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article",
-        title_selector="h2 a",
-        date_selector="time",
-        url_selector="h2 a",
+        item_selector=".views-row",
+        title_selector=".cardTitle a, a",
+        date_selector=".cardDate, .field-content",
+        url_selector=".cardTitle a, a",
         date_format="%B %d, %Y",
-        parse_mode="rss",
-        feed_url="https://governor.sc.gov/feed/",
+        parse_mode="html",
         eo_index_url="https://www.governor.sc.gov/executive-branch/executive-orders",
         eo_parse_mode="html",
+        notes="RSS feed discontinued. Switched to Drupal HTML scraping.",
     ),
     "SD": StateScraperConfig(
         state_abbr="SD", state_name="South Dakota",
         governor_history=[GovernorTerm("Larry Rhoden", "2024-11-12", "2027-01-10")],
         term_years=4, base_domain="governor.sd.gov",
-        index_url_pattern="https://governor.sd.gov/feed/",
+        index_url_pattern="https://governor.sd.gov/news/press-releases.aspx",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article",
-        title_selector="h2 a",
-        date_selector="time",
-        url_selector="h2 a",
-        date_format="%B %d, %Y",
-        parse_mode="rss",
-        feed_url="https://governor.sd.gov/feed/",
+        item_selector="div.newsitem",
+        title_selector="h2",
+        date_selector=".newsdate span",
+        url_selector="h2 a, a",
+        date_format="%m/%d/%Y",
+        parse_mode="html",
         eo_index_url="https://sdsos.gov/general-information/executive-actions/executive-orders/search/Default.aspx",
         eo_parse_mode="html",
+        notes="RSS feed discontinued. .NET press releases page. Items may lack detail URLs.",
     ),
     "VT": StateScraperConfig(
         state_abbr="VT", state_name="Vermont",
         governor_history=[GovernorTerm("Phil Scott", "2017-01-05", "2027-01-07")],
         term_years=2, base_domain="governor.vermont.gov",
-        index_url_pattern="https://governor.vermont.gov/feed/",
+        index_url_pattern="https://governor.vermont.gov/press_releases",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article",
-        title_selector="h2 a",
-        date_selector="time",
-        url_selector="h2 a",
+        item_selector=".views-row",
+        title_selector="h2 a, a",
+        date_selector="time, .date, span.date",
+        url_selector="h2 a, a",
         date_format="%B %d, %Y",
-        parse_mode="rss",
-        feed_url="https://governor.vermont.gov/feed/",
+        parse_mode="browser",
         eo_index_url="https://governor.vermont.gov/document-types/executive-orders",
         eo_parse_mode="html",
+        notes="RSS discontinued. Site returns 403 to bots, needs browser mode.",
     ),
     "WI": StateScraperConfig(
         state_abbr="WI", state_name="Wisconsin",
         governor_history=[GovernorTerm("Tony Evers", "2019-01-07", "2027-01-04")],
         term_years=4, base_domain="evers.wi.gov",
-        index_url_pattern="https://evers.wi.gov/feed/",
+        index_url_pattern="https://evers.wi.gov/Pages/Newsroom/Press-Releases.aspx",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article",
-        title_selector="h2 a",
-        date_selector="time",
-        url_selector="h2 a",
+        item_selector="article, .ms-rtestate-field li, li, .card",
+        title_selector="h2 a, h3 a, a",
+        date_selector="time, .date, span.date",
+        url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
-        parse_mode="rss",
-        feed_url="https://evers.wi.gov/feed/",
+        parse_mode="browser",
         eo_index_url="https://evers.wi.gov/Pages/Newsroom/Executive-Orders.aspx",
-        eo_parse_mode="html",
-        notes="Governor-specific subdomain. URL changes on governor transition.",
+        eo_parse_mode="browser",
+        notes="RSS discontinued. SharePoint site, JS-rendered. Governor-specific subdomain.",
     ),
     "WY": StateScraperConfig(
         state_abbr="WY", state_name="Wyoming",
         governor_history=[GovernorTerm("Mark Gordon", "2019-01-07", "2027-01-04")],
         term_years=4, base_domain="governor.wyo.gov",
-        index_url_pattern="https://governor.wyo.gov/feed/",
+        index_url_pattern="https://governor.wyo.gov/news-releases",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article",
-        title_selector="h2 a",
-        date_selector="time",
-        url_selector="h2 a",
+        item_selector="article, .news-item, li, .card",
+        title_selector="h2 a, h3 a, a",
+        date_selector="time, .date, span.date",
+        url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
-        parse_mode="rss",
-        feed_url="https://governor.wyo.gov/feed/",
+        parse_mode="browser",
         eo_index_url="https://governor.wyo.gov/state-government/executive-orders",
         eo_parse_mode="html",
+        notes="RSS discontinued. JS-rendered site, needs browser mode.",
     ),
     "DC": StateScraperConfig(
         state_abbr="DC", state_name="District of Columbia",
@@ -862,18 +885,17 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         state_abbr="KS", state_name="Kansas",
         governor_history=[GovernorTerm("Laura Kelly", "2019-01-14", "2027-01-11")],
         term_years=4, base_domain="www.governor.ks.gov",
-        index_url_pattern="https://www.governor.ks.gov/newsroom/press-releases/",
+        index_url_pattern="https://www.governor.ks.gov/newsroom/press-releases",
         is_year_segmented=False, crawl_delay=3.0,
-        item_selector="article, .news-item, li, .card",
-        title_selector="h2 a, h3 a, a",
-        date_selector="time, .date, span.date",
-        url_selector="h2 a, h3 a, a",
-        date_format="%B %d, %Y",
-        feed_url="https://governor.kansas.gov/feed/",
-        parse_mode="rss",
+        item_selector="section.news_widget li",
+        title_selector="h2 a, a.item-title",
+        date_selector="p.item-date",
+        url_selector="h2 a, a.item-title",
+        date_format="%m/%d/%Y",
+        parse_mode="html",
         eo_parse_mode="contentdm",
         contentdm_url="https://kgi.contentdm.oclc.org/digital/bl/dmwebservices/index.php?q=dmQuery/p16884coll3/CISOSEARCHALL^G1-Kelly-Collection-EO/title!date/date/100/1/0/0/0/0/0/json",
-        notes="Press via RSS or HTML. EOs via ContentDM API.",
+        notes="RSS discontinued. CivicPlus HTML scraping. EOs via ContentDM API.",
     ),
     "MA": StateScraperConfig(
         state_abbr="MA", state_name="Massachusetts",
@@ -903,10 +925,10 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         date_selector="time, .date, span.date",
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
-        feed_url="https://www.governor.nh.gov/feed/",
-        parse_mode="rss",
+        parse_mode="browser",
         eo_index_url="https://www.governor.nh.gov/news/executive-orders",
         eo_parse_mode="html",
+        notes="RSS discontinued. Drupal site, JS-rendered, needs browser mode.",
     ),
     "MS": StateScraperConfig(
         state_abbr="MS", state_name="Mississippi",
@@ -937,16 +959,20 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         date_selector="time, .date, span.date",
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
+        parse_mode="browser",
         eo_index_url="https://sos.tn.gov/publications/services/executive-orders-governor-bill-lee",
         eo_parse_mode="html",
         eo_item_selector="li, table tr, article",
         eo_title_selector="a",
         eo_url_selector="a",
-        notes="Press on tn.gov; EOs on Secretary of State site.",
+        notes="Returns 403 to bots. Browser mode required. EOs on Secretary of State site.",
     ),
     "NJ": StateScraperConfig(
         state_abbr="NJ", state_name="New Jersey",
-        governor_history=[GovernorTerm("Phil Murphy", "2018-01-16", "2026-01-20", confirmed=True)],
+        governor_history=[
+            GovernorTerm("Phil Murphy", "2018-01-16", "2026-01-20", confirmed=True),
+            GovernorTerm("Kim Guadagno Sherrill", "2026-01-21", "2030-01-20", confirmed=True),
+        ],
         term_years=4, base_domain="www.nj.gov",
         index_url_pattern="https://www.nj.gov/governor/news/{year}/approved/news_archive.shtml",
         is_year_segmented=True, crawl_delay=3.0,
@@ -955,14 +981,14 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         date_selector="td:first-child",
         url_selector="td a, a",
         date_format="%m/%d/%Y",
-        start_year=2018,
+        start_year=2026,
         eo_index_url="https://nj.gov/infobank/eo/057sherrill/approved/eo_archive.shtml",
         eo_parse_mode="html",
         eo_item_selector="table tr, li",
         eo_title_selector="td a, a",
         eo_url_selector="td a, a",
         eo_discovery_url="https://nj.gov/infobank/eo/",
-        notes="Year-segmented press. EOs via infobank with auto-discovery on governor transition.",
+        notes="Year-segmented press. EOs via infobank. New governor Sherrill as of Jan 2026.",
     ),
     # ---- Group 5: Browser-based scraping ----
     "MN": StateScraperConfig(
@@ -977,8 +1003,63 @@ STATE_CONFIGS: dict[str, StateScraperConfig] = {
         url_selector="h2 a, h3 a, a",
         date_format="%B %d, %Y",
         parse_mode="browser",
+        feed_api_path=(
+            "/governor/rest/rss/Newsroom?id=1055"
+            "&detailPage=/governor/newsroom/press-releases/index.jsp"
+        ),
         eo_index_url="https://mn.gov/governor/newsroom/executive-orders/",
         eo_parse_mode="browser",
-        notes="Radware Bot Manager blocks standard HTTP. Uses Playwright.",
+        eo_feed_api_path=(
+            "/governor/rest/rss/Executive%20Orders?id=1055"
+            "&detailPage=/governor/newsroom/executive-orders/index.jsp"
+        ),
+        notes="Radware Bot Manager blocks standard HTTP. Stealth Playwright + XML API.",
     ),
 }
+
+
+async def load_governor_overrides() -> int:
+    """Load confirmed governor overrides from DB and merge into STATE_CONFIGS.
+
+    Returns the number of overrides applied.
+    """
+    from app.database import async_session
+    from app.models.governor_override import GovernorOverride
+    from sqlalchemy import select
+
+    applied = 0
+    async with async_session() as db:
+        result = await db.execute(
+            select(GovernorOverride)
+            .where(GovernorOverride.confirmed.is_(True))
+            .order_by(GovernorOverride.start_date),
+        )
+        overrides = result.scalars().all()
+
+        for ov in overrides:
+            config = STATE_CONFIGS.get(ov.state_abbr)
+            if config is None:
+                continue
+
+            already_present = any(
+                t.name == ov.governor_name and t.start_date == ov.start_date
+                for t in config.governor_history
+            )
+            if already_present:
+                continue
+
+            new_term = GovernorTerm(
+                name=ov.governor_name,
+                start_date=ov.start_date,
+                end_date=ov.end_date,
+                confirmed=True,
+            )
+            config.governor_history.append(new_term)
+            config.governor_history.sort(key=lambda t: t.start)
+            applied += 1
+            logger.info(
+                "Applied governor override: %s -> %s (from %s)",
+                ov.state_abbr, ov.governor_name, ov.start_date,
+            )
+
+    return applied

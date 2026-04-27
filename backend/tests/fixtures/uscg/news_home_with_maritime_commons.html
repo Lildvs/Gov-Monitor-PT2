@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html>
+<head><title>USCG News (test fixture, hand-crafted)</title></head>
+<body>
+  <!-- Block 1: top "card grid" — date in eyebrow span, working path -->
+  <section class="dod2-card-grid">
+    <a class="dod2-card" href="https://www.news.uscg.mil/News-Releases/Article/9991111/coast-guard-sample-card-one/">
+      <span class="dod2-object-eyebrow-date">Apr. 17, 2026 &#160;&#183;</span>
+      <h3 class="dod2-card__title">Coast Guard Sample Card One</h3>
+      <div class="dod2-card__description"><span>Card grid press release with eyebrow date.</span></div>
+    </a>
+    <a class="dod2-card" href="https://www.news.uscg.mil/News-Releases/Article/9992222/coast-guard-sample-card-two/">
+      <span class="dod2-object-eyebrow-date">April 16, 2026</span>
+      <h3 class="dod2-card__title">Coast Guard Sample Card Two</h3>
+      <div class="dod2-card__description"><span>Second card with full month name format.</span></div>
+    </a>
+  </section>
+
+  <!-- Block 2: Maritime Commons DNN module — date is sibling div BEFORE div.item -->
+  <div class="adash dash-news-releases">
+    <div>Feb. 12, 2026</div>
+    <div class="item">
+      <span class="title"><a href="https://www.news.uscg.mil/maritime-commons/Article/4405401/notification-of-the-revocation-of-facility-exemptions/">Notification of the Revocation of Facility Exemptions from the Port Security Advisory</a></span>
+    </div>
+    <hr>
+    <div>Feb. 12, 2026</div>
+    <div class="item">
+      <span class="title"><a href="https://www.news.uscg.mil/maritime-commons/Article/4405375/reduction-of-plan-review-requirements/">Reduction of Plan Review Requirements for Control Systems on Small Passenger Vessels</a></span>
+    </div>
+    <hr>
+    <div>Jan. 30, 2026</div>
+    <div class="item">
+      <span class="title"><a href="https://www.news.uscg.mil/maritime-commons/Article/4397804/guidance-for-inspected-vessels/">Guidance for Inspected Vessels Supporting Disaster Relief Operations</a></span>
+    </div>
+    <hr>
+    <!-- Edge case: missing sibling date for this item -->
+    <div class="item">
+      <span class="title"><a href="https://www.news.uscg.mil/maritime-commons/Article/4400000/orphan-item-no-date/">Orphan Item Without Surrounding Date Sibling</a></span>
+    </div>
+    <hr>
+    <!-- Edge case: previous sibling is a long paragraph (not a date) — must NOT mis-parse -->
+    <div>This is a long paragraph of body text that should not be confused for a date because it exceeds the length guard.</div>
+    <div class="item">
+      <span class="title"><a href="https://www.news.uscg.mil/maritime-commons/Article/4401111/long-text-sibling/">Item Whose Sibling Is Long Body Text</a></span>
+    </div>
+  </div>
+
+  <!-- Block 3: stray span.title OUTSIDE div.item — must be ignored by the tightened selector -->
+  <div class="search-widget">
+    <span class="title"><a href="https://www.news.uscg.mil/Search/Article/0/?text=stray">Stray Search Widget Link</a></span>
+  </div>
+</body>
+</html>

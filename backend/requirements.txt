@@ -23,3 +23,5 @@ testcontainers
 coverage
 aiosqlite
 playwright
+psutil
+pdfplumber>=0.11

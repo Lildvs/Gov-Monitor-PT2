@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -12,8 +13,15 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import async_session
-from app.models.bill import Bill
+from app.dateutils import parse_iso_event_date
+from app.models.bill import Bill, BillAction
 from app.models.jurisdiction import Jurisdiction
+from app.services.bill_status import (
+    _load_normalization_index,
+    classify_action,
+    derive_bill_status,
+    set_bill_status,
+)
 from app.workers.base import BaseWorker
 
 logger = logging.getLogger(__name__)
@@ -36,20 +44,41 @@ RATE_LIMIT_DELAY = 1.2
 _rotation_index = 0
 
 
-def _parse_date(val: str | None) -> datetime | None:
-    if not val:
-        return None
-    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%S%z"):
-        try:
-            dt = datetime.strptime(val, fmt)
-            return dt.replace(tzinfo=None)
-        except ValueError:
+def _extract_action_dates(
+    actions: list[dict[str, Any]] | Any,
+) -> tuple[datetime | None, datetime | None]:
+    """Return ``(introduced_date, last_action_date)`` from an OpenStates actions list.
+
+    The first action classified as ``introduction`` gives the real introduction
+    date. The most recent action (max by ``order`` if present, else last in
+    the array) gives the last-action date. Both ``None`` if list is missing or
+    every entry fails to parse.
+    """
+    if not isinstance(actions, list) or not actions:
+        return None, None
+
+    introduced: datetime | None = None
+    for entry in actions:
+        if not isinstance(entry, dict):
             continue
-    try:
-        dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-        return dt.replace(tzinfo=None)
-    except (ValueError, AttributeError):
-        return None
+        cls = entry.get("classification")
+        if isinstance(cls, list) and "introduction" in cls:
+            introduced = parse_iso_event_date(entry.get("date"))
+            if introduced is not None:
+                break
+
+    sortable: list[tuple[int, datetime]] = []
+    for idx, entry in enumerate(actions):
+        if not isinstance(entry, dict):
+            continue
+        order_val = entry.get("order")
+        sort_key = order_val if isinstance(order_val, int) else idx
+        parsed = parse_iso_event_date(entry.get("date"))
+        if parsed is not None:
+            sortable.append((sort_key, parsed))
+
+    last_action = max(sortable, key=lambda x: x[0])[1] if sortable else None
+    return introduced, last_action
 
 
 class OpenStatesWorker(BaseWorker):
@@ -59,7 +88,15 @@ class OpenStatesWorker(BaseWorker):
     async def get_schedule(self) -> str:
         return "daily"
 
+    @property
+    def rotation_cycles(self) -> int:
+        return math.ceil(len(ALL_STATE_ABBRS) / STATES_PER_POLL)
+
     async def poll(self) -> list[dict]:
+        states = self._next_rotation_states()
+        return await self._poll_states(states)
+
+    async def _poll_states(self, states: list[str]) -> list[dict]:
         if not settings.openstates_api_key.strip():
             logger.warning("OpenStates API key is empty; skipping poll")
             return []
@@ -69,7 +106,6 @@ class OpenStatesWorker(BaseWorker):
             logger.warning("No jurisdictions found; skipping OpenStates poll")
             return []
 
-        states = self._next_rotation_states()
         logger.info("OpenStates polling bills for states: %s", states)
 
         results: list[dict] = []
@@ -88,6 +124,7 @@ class OpenStatesWorker(BaseWorker):
                         "per_page": BILLS_PER_STATE,
                         "page": 1,
                         "updated_since": since,
+                        "include": "actions",
                     }
 
                     response = await client.get(
@@ -195,28 +232,47 @@ class OpenStatesWorker(BaseWorker):
                     if isinstance(org, dict):
                         chamber = org.get("classification")
 
-                updated = _parse_date(raw.get("updated_at"))
-                created = _parse_date(raw.get("created_at"))
+                introduced_from_actions, last_action_from_actions = _extract_action_dates(
+                    raw.get("actions"),
+                )
+                introduced = introduced_from_actions or parse_iso_event_date(
+                    raw.get("first_action_date") or raw.get("created_at"),
+                )
+                last_action = last_action_from_actions or parse_iso_event_date(
+                    raw.get("latest_action_date") or raw.get("updated_at"),
+                )
 
                 subjects_list = raw.get("subject", [])
                 subjects_str = None
                 if subjects_list and isinstance(subjects_list, list):
                     subjects_str = "; ".join(str(s) for s in subjects_list)
 
+                full_text_url: str | None = None
                 sources = raw.get("sources", [])
-                full_text_url = None
                 if sources and isinstance(sources, list):
                     for src in sources:
                         if isinstance(src, dict) and src.get("url"):
                             full_text_url = src["url"]
                             break
+                if not full_text_url and identifier:
+                    safe_num = identifier.replace(" ", "+")
+                    full_text_url = (
+                        f"https://legiscan.com/{state_abbr}"
+                        f"/search?keyword={safe_num}"
+                    )
 
+                # OpenStates ``classification`` is the bill TYPE (bill,
+                # resolution, joint resolution, etc.) NOT a lifecycle status.
+                # A resolution can still be ``introduced`` / ``passed`` /
+                # ``failed``; treating "resolution" as a status was a long-
+                # standing bug that misrouted 13 rows in production.
+                # Real status comes from the actions walker below; the seed
+                # value here is just a starting point for new rows.
                 status = "introduced"
-                if isinstance(classification, list):
-                    if "passed" in classification:
-                        status = "passed"
-                    elif "resolution" in classification:
-                        status = "resolution"
+                if isinstance(classification, list) and "passed" in classification:
+                    status = "passed"
+
+                norm_index = await _load_normalization_index(db)
 
                 bill = Bill(
                     jurisdiction_id=jurisdiction_id,
@@ -225,14 +281,67 @@ class OpenStatesWorker(BaseWorker):
                     title=str(title)[:2000],
                     summary=summary[:2000] if summary else None,
                     status=status,
-                    introduced_date=created,
-                    last_action_date=updated,
+                    introduced_date=introduced,
+                    last_action_date=last_action,
                     chamber=chamber,
                     session=session_name,
                     subjects=subjects_str,
                     full_text_url=full_text_url,
                 )
                 db.add(bill)
+                await db.flush()
+
+                actions_raw = raw.get("actions") or []
+                ingested_actions: list[BillAction] = []
+                if isinstance(actions_raw, list):
+                    for entry in actions_raw:
+                        if not isinstance(entry, dict):
+                            continue
+                        a_date = parse_iso_event_date(entry.get("date"))
+                        a_desc = entry.get("description") or ""
+                        # OpenStates exposes the canonical lifecycle slug on
+                        # each action via ``classification`` (e.g.
+                        # ``["referral-committee"]``). Prefer that over the
+                        # human-readable description because the slugs are
+                        # already normalized upstream.
+                        cls_list = entry.get("classification") or []
+                        slug = (
+                            cls_list[0]
+                            if isinstance(cls_list, list) and cls_list
+                            else None
+                        )
+                        a_type = await classify_action(
+                            slug or a_desc,
+                            source="openstates",
+                            session=db,
+                            index=norm_index,
+                        )
+                        action_chamber = None
+                        org = entry.get("organization")
+                        if isinstance(org, dict):
+                            action_chamber = org.get("classification")
+                        ba = BillAction(
+                            bill_id=bill.id,
+                            action_date=a_date,
+                            action_type=a_type,
+                            description=a_desc[:2000] if a_desc else None,
+                            chamber=action_chamber,
+                        )
+                        db.add(ba)
+                        ingested_actions.append(ba)
+
+                if ingested_actions:
+                    derived = await derive_bill_status(
+                        bill,
+                        ingested_actions,
+                        session=db,
+                        source="openstates",
+                        index=norm_index,
+                    )
+                    set_bill_status(bill, derived or status, when=last_action)
+                else:
+                    set_bill_status(bill, status, when=last_action)
+
                 results.append({"source_id": source_id, "status": "inserted"})
 
             if results:

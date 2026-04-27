@@ -36,6 +36,7 @@ class ContractAward(Base):
     vendor: Mapped[str | None] = mapped_column(String(300), nullable=True)
     amount_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     award_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    posted_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     piid: Mapped[str | None] = mapped_column(String(200), nullable=True)
     source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -19,6 +19,7 @@ class RegulatoryActionResponse(BaseModel):
     comment_end_date: datetime | None
     source_url: str | None
     status: str
+    jurisdiction_abbreviation: str | None = None
     created_at: datetime
     updated_at: datetime
 

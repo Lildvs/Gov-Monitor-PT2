@@ -1,13 +1,28 @@
 [Unit]
 Description=Gov Dashboard - Government Activity Monitoring
-After=network-online.target
+After=network-online.target docker.service
 Wants=network-online.target
-ConditionPathIsMountPoint=/media/veracrypt1
+Requires=docker.service
 
 [Service]
 Type=exec
-WorkingDirectory=/media/veracrypt1/Cursor/Cursor Projects/Gov Dashboard (US Only)
-ExecStartPre=/bin/bash -c 'test -d /media/veracrypt1/Cursor && echo "VeraCrypt mount OK"'
+
+# ---------------------------------------------------------------------------
+# Customize before installing:
+#
+#   1. Edit /etc/default/govdashboard (or another EnvironmentFile path) and
+#      set INSTALL_DIR=/absolute/path/to/your/clone
+#   2. Optionally add a ConditionPathIsMountPoint= line if you keep the
+#      project on an encrypted/removable volume that must be mounted first.
+#   3. sudo systemctl daemon-reload && sudo systemctl enable --now govdashboard
+#
+# Do NOT commit a copy of this unit with hardcoded host paths — keep any
+# per-host overrides in govdashboard.service.local (gitignored) or in the
+# EnvironmentFile.
+# ---------------------------------------------------------------------------
+EnvironmentFile=/etc/default/govdashboard
+
+WorkingDirectory=${INSTALL_DIR}
 ExecStart=/usr/bin/docker compose up --abort-on-container-exit
 ExecStop=/usr/bin/docker compose down
 Restart=on-failure
@@ -26,7 +41,7 @@ ProtectControlGroups=true
 RestrictNamespaces=true
 RestrictSUIDSGID=true
 MemoryDenyWriteExecute=false
-ReadWritePaths=/media/veracrypt1/Cursor/Cursor Projects/Gov Dashboard (US Only)
+ReadWritePaths=${INSTALL_DIR}
 
 # Logging
 StandardOutput=journal

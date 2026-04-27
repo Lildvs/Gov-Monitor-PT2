@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
+import re
 from datetime import datetime
 from typing import Any
 
@@ -14,6 +16,7 @@ import httpx
 from sqlalchemy import select
 
 from app.database import async_session
+from app.dateutils import parse_rss_event_date, parse_us_human_date
 from app.models.executive_order import ExecutiveOrder
 from app.models.guidance_document import GuidanceDocument
 from app.models.interview import Interview
@@ -21,6 +24,7 @@ from app.models.judicial_decision import JudicialDecision
 from app.models.jurisdiction import Jurisdiction
 from app.models.press_event import PressEvent
 from app.models.regulatory_action import RegulatoryAction
+from app.utils import normalize_eo_title, strip_html
 from app.workers.base import BaseWorker
 
 logger = logging.getLogger(__name__)
@@ -259,13 +263,49 @@ def _entry_id(feed_url: str, link: str, title: str) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()
 
 
-def _parse_published(entry: dict) -> datetime | None:
-    parsed = entry.get("published_parsed")
-    if parsed and hasattr(parsed, "__len__") and len(parsed) >= 6:
-        try:
-            return datetime(*parsed[:6])
-        except (TypeError, ValueError):
-            return None
+_MONTHS_ALT = (
+    "January|February|March|April|May|June|July|August|"
+    "September|October|November|December"
+)
+_DATE_PHRASE = (
+    rf"\b(?:{_MONTHS_ALT})\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b"
+)
+
+
+def _build_action_re(verbs: tuple[str, ...]) -> re.Pattern[str]:
+    """Build a regex matching ``<verb> ... <Month D, YYYY>`` within ~80 chars."""
+    verb_alt = "|".join(verbs)
+    return re.compile(
+        rf"\b(?:{verb_alt})\b[^.\n]{{0,80}}?({_DATE_PHRASE})",
+        re.IGNORECASE,
+    )
+
+
+_EO_ACTION_RE = _build_action_re(
+    ("sign\\w*", "issu\\w*", "executed", "ordered", "proclaim\\w*"),
+)
+_JUDICIAL_ACTION_RE = _build_action_re(
+    ("decid\\w*", "rul\\w*", "issu\\w*", "filed", "handed down"),
+)
+_GUIDANCE_ACTION_RE = _build_action_re(
+    ("effective", "takes effect", "took effect", "in effect on", "becomes effective"),
+)
+
+
+def _extract_action_date(
+    title: str,
+    summary: str | None,
+    pattern: re.Pattern[str],
+) -> datetime | None:
+    """Find a verb-anchored date in title or summary; return parsed noon UTC."""
+    for text in (title, summary):
+        if not text:
+            continue
+        m = pattern.search(text)
+        if m:
+            parsed = parse_us_human_date(m.group(1))
+            if parsed:
+                return parsed
     return None
 
 
@@ -312,13 +352,20 @@ class StateGovWorker(BaseWorker):
     async def get_schedule(self) -> str:
         return "interval_minutes=120"
 
+    @property
+    def rotation_cycles(self) -> int:
+        return math.ceil(len(ALL_STATES) / STATES_PER_POLL)
+
     async def poll(self) -> list[dict]:
+        states = self._next_rotation_states()
+        return await self._poll_states(states)
+
+    async def _poll_states(self, states: list[str]) -> list[dict]:
         jurisdiction_map = await self._build_jurisdiction_map()
         if not jurisdiction_map:
             logger.warning("No jurisdictions found; skipping state gov poll")
             return []
 
-        states = self._next_rotation_states()
         logger.info("StateGovWorker polling %d states: %s", len(states), states)
 
         results: list[dict] = []
@@ -384,8 +431,13 @@ class StateGovWorker(BaseWorker):
                     continue
 
                 link = entry.get("link", "")
-                summary = entry.get("summary", "")
-                published = _parse_published(entry)
+                raw_summary = entry.get("summary", "") or entry.get("description", "")
+                if not raw_summary:
+                    content_list = entry.get("content")
+                    if isinstance(content_list, list) and content_list:
+                        raw_summary = content_list[0].get("value", "")
+                summary = strip_html(raw_summary, 2000) if raw_summary else ""
+                published = parse_rss_event_date(entry)
                 sid = _entry_id(feed_url, link, title)
 
                 if feed_type == "press":
@@ -395,6 +447,7 @@ class StateGovWorker(BaseWorker):
 
                 try:
                     if classification == "eo":
+                        clean_title, order_number = normalize_eo_title(title, link)
                         source_id = f"state_gov:eo:{sid}"
                         existing = await db.execute(
                             select(ExecutiveOrder.id)
@@ -403,16 +456,19 @@ class StateGovWorker(BaseWorker):
                         )
                         if existing.scalar_one_or_none() is not None:
                             continue
+                        signing_dt = _extract_action_date(title, summary, _EO_ACTION_RE) or published
                         db.add(ExecutiveOrder(
                             jurisdiction_id=jurisdiction_id,
                             source_id=source_id,
-                            title=title[:2000],
+                            order_number=order_number,
+                            title=clean_title[:2000],
                             summary=summary[:2000] if summary else None,
-                            signing_date=published,
+                            signing_date=signing_dt,
+                            publication_date=published,
                             status="signed",
                             full_text_url=link or None,
                         ))
-                        results.append({"type": "eo", "state": state_abbr, "title": title[:80]})
+                        results.append({"type": "eo", "state": state_abbr, "title": clean_title[:80]})
 
                     elif classification == "regulatory":
                         source_id = f"state_gov:reg:{sid}"
@@ -444,13 +500,14 @@ class StateGovWorker(BaseWorker):
                         )
                         if existing.scalar_one_or_none() is not None:
                             continue
+                        decision_dt = _extract_action_date(title, summary, _JUDICIAL_ACTION_RE) or published
                         db.add(JudicialDecision(
                             jurisdiction_id=jurisdiction_id,
                             source_id=source_id,
                             court=f"{state_abbr} State Court",
                             title=title[:2000],
                             summary=summary[:2000] if summary else None,
-                            decision_date=published,
+                            decision_date=decision_dt,
                             opinion_url=link or None,
                         ))
                         results.append({"type": "judicial", "state": state_abbr, "title": title[:80]})
@@ -464,13 +521,14 @@ class StateGovWorker(BaseWorker):
                         )
                         if existing.scalar_one_or_none() is not None:
                             continue
+                        effective_dt = _extract_action_date(title, summary, _GUIDANCE_ACTION_RE) or published
                         db.add(GuidanceDocument(
                             jurisdiction_id=jurisdiction_id,
                             source_id=source_id,
                             agency=feed_name,
                             title=title[:2000],
                             summary=summary[:2000] if summary else None,
-                            effective_date=published,
+                            effective_date=effective_dt,
                             source_url=link or None,
                             status="active",
                         ))

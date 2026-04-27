@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import select
 
 from app.database import async_session
+from app.dateutils import parse_rss_event_date
 from app.models.organization import Organization, OrganizationFeed
 from app.models.press_event import PressEvent
 from app.workers.base import BaseWorker
@@ -21,16 +22,6 @@ logger = logging.getLogger(__name__)
 def _entry_id(feed_url: str, link: str, title: str) -> str:
     raw = f"rss:{feed_url}|{link}|{title}"
     return hashlib.sha256(raw.encode()).hexdigest()[:40]
-
-
-def _parse_published(entry: dict) -> datetime | None:
-    published = entry.get("published_parsed") or entry.get("updated_parsed")
-    if published:
-        try:
-            return datetime(*published[:6])
-        except (TypeError, ValueError):
-            return None
-    return None
 
 
 class RssHarvesterWorker(BaseWorker):
@@ -48,6 +39,7 @@ class RssHarvesterWorker(BaseWorker):
                 select(OrganizationFeed).where(
                     OrganizationFeed.content_type.in_(["press", "news"]),
                     OrganizationFeed.is_active == True,  # noqa: E712
+                    OrganizationFeed.feed_type == "rss",
                 )
             )
             feeds = feeds_result.scalars().all()
@@ -88,7 +80,7 @@ class RssHarvesterWorker(BaseWorker):
                             "title": title,
                             "summary": summary or None,
                             "url": link or None,
-                            "published_at": _parse_published(entry),
+                            "published_at": parse_rss_event_date(entry),
                             "source": f"rss:{source_label}",
                             "event_type": feed.content_type,
                         })

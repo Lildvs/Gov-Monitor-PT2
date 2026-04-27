@@ -19,24 +19,79 @@ import httpx
 import redis.asyncio as aioredis
 from bs4 import BeautifulSoup
 from sqlalchemy import select
-from time import mktime
 
 from app.config import settings
 from app.database import async_session
+from app.dateutils import parse_html_event_date, parse_rss_event_date
 from app.models.data_source import DataSourceStatus
 from app.models.executive_order import ExecutiveOrder
 from app.models.guidance_document import GuidanceDocument
 from app.models.jurisdiction import Jurisdiction
 from app.models.press_event import PressEvent
+from app.utils import classify_guidance_category, normalize_eo_title, strip_html
+from app.workers.akamai_navigate_headers import AKAMAI_NAVIGATE_HEADERS
 from app.workers.base import BaseWorker
 from app.workers.governor_configs import STATE_CONFIGS, StateScraperConfig
 
 logger = logging.getLogger(__name__)
 
+# Many state sites (e.g. colorado.gov) return 403 for non-browser user agents.
+_GOVERNOR_HTTP_HEADERS: dict[str, str] = dict(AKAMAI_NAVIGATE_HEADERS)
+
 FAILURE_THRESHOLD = 3
 GOVERNOR_DETECTION_THRESHOLD = 3
 DAYS_BEFORE_MANUAL_ALERT = 30
 TERM_WARNING_DAYS = 60
+
+
+# Universal fallback formats for press-release date extraction.
+# Tried after the per-state primary `date_format` so that pages whose visible
+# text doesn't match the configured pattern (e.g. SharePoint-rendered WI feed
+# emitting <time datetime="2026-04-15">Apr 15</time>, where we capture the
+# datetime attribute) still produce a parseable timestamp.
+_PRESS_DATE_FALLBACK_FORMATS: tuple[str, ...] = (
+    "%Y-%m-%d",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%dT%H:%M:%SZ",
+    "%Y-%m-%dT%H:%M:%S%z",
+    "%Y-%m-%dT%H:%M:%S.%f",
+    "%Y-%m-%dT%H:%M:%S.%fZ",
+    "%Y-%m-%dT%H:%M:%S.%f%z",
+    "%m/%d/%Y",
+    "%m/%d/%y",
+    "%B %d, %Y",
+    "%b %d, %Y",
+    "%a, %d %b %Y %H:%M:%S %z",
+)
+
+
+def _extract_date_text(date_el) -> str:
+    """Pull a date string out of a BeautifulSoup element.
+
+    Prefers the HTML5 ``<time datetime="...">`` attribute (machine-readable),
+    falling back to visible text. Many state press pages render only a short
+    visible date (``Apr 15``) but expose the full ISO timestamp in the
+    attribute, so attribute-first dramatically reduces null published_at.
+    """
+    if date_el is None:
+        return ""
+    dt_attr = date_el.get("datetime") if hasattr(date_el, "get") else None
+    if dt_attr:
+        return str(dt_attr).strip()
+    return date_el.get_text(strip=True)
+
+
+def _parse_press_date(text: str, primary_format: str | None) -> datetime | None:
+    """Parse a press-release date string with a primary format + universal fallbacks."""
+    if not text:
+        return None
+    formats: list[str] = []
+    if primary_format:
+        formats.append(primary_format)
+    for fmt in _PRESS_DATE_FALLBACK_FORMATS:
+        if fmt not in formats:
+            formats.append(fmt)
+    return parse_html_event_date(text, tuple(formats))
 
 
 def _classify(title: str, url: str, detail_html: str | None = None) -> str:
@@ -52,20 +107,47 @@ def _classify(title: str, url: str, detail_html: str | None = None) -> str:
     return "press"
 
 
+_STOP_WORDS = frozenset({
+    "signs", "signed", "announces", "announced", "issues", "issued",
+    "orders", "ordered", "declares", "declared", "directs", "directed",
+    "vetoes", "vetoed", "releases", "released", "proposes", "proposed",
+    "appoints", "appointed", "approves", "approved", "takes", "joins",
+    "calls", "launches", "unveils", "creates", "establishes", "hosts",
+    "commends", "condemns", "celebrates", "applauds", "highlights",
+    "welcomes", "delivers", "supports", "opposes", "requests",
+    "of", "and", "the", "to", "in", "on", "at", "for", "by",
+})
+
+_PREFIXES = [r"Governor", r"Gov\.", r"Gov"]
+
+
 def _detect_governor_name(title: str, known_name: str) -> str | None:
-    """Return a new governor's last name if the title references someone else."""
-    patterns = [
-        r"Governor\s+(\w+)",
-        r"Gov\.\s+(\w+)",
-        r"Gov\s+(\w+)",
-    ]
+    """Extract a new governor's name if the title references someone different.
+
+    Captures full names including middle initials (e.g. "Governor Jane A. Smith").
+    Falls back to last-name-only when no multi-word match is found.
+    """
     known_last = known_name.split()[-1].lower()
-    for pat in patterns:
-        match = re.search(pat, title, re.IGNORECASE)
-        if match:
-            detected = match.group(1)
-            if detected.lower() != known_last:
-                return detected
+
+    for prefix in _PREFIXES:
+        pattern = prefix + r"\s+((?:[A-Z][a-z]*\.?\s+)*[A-Z][A-Za-z'-]+)"
+        match = re.search(pattern, title)
+        if not match:
+            continue
+        raw = match.group(1).strip()
+        words = raw.split()
+        cleaned: list[str] = []
+        for w in words:
+            if w.rstrip(".").lower() in _STOP_WORDS:
+                break
+            cleaned.append(w)
+        if not cleaned:
+            continue
+        detected = " ".join(cleaned)
+        detected_last = cleaned[-1].lower().rstrip("'s")
+        if detected_last != known_last:
+            return detected
+
     return None
 
 
@@ -104,7 +186,7 @@ class GovernorScraperWorker(BaseWorker):
         async with httpx.AsyncClient(
             timeout=30.0,
             follow_redirects=True,
-            headers={"User-Agent": "GovDashboard/1.0"},
+            headers=_GOVERNOR_HTTP_HEADERS,
         ) as client:
             was_broken = await self._is_currently_broken(source_name)
 
@@ -161,11 +243,27 @@ class GovernorScraperWorker(BaseWorker):
 
         return results
 
+    _WAF_SIGNATURES = (
+        "validate.perfdrive.com", "shieldsquare", "stormcaster",
+        "cf_chl_opt", "cf-browser-verification",
+        "datadome", "perimeterx", "distil",
+    )
+
+    def _detect_waf_block(self, html: str) -> str | None:
+        """Return the WAF name if the HTML looks like a bot-challenge page."""
+        lower = html[:2000].lower()
+        for sig in self._WAF_SIGNATURES:
+            if sig in lower:
+                return sig
+        return None
+
     async def _fetch_and_parse(
         self,
         client: httpx.AsyncClient,
         url: str,
         config: StateScraperConfig,
+        *,
+        suppress_alerts: bool = False,
     ) -> list[dict] | None:
         """Fetch a page and parse items. Returns None on failure (zero items)."""
         try:
@@ -175,9 +273,26 @@ class GovernorScraperWorker(BaseWorker):
                 logger.warning(
                     "HTTP %d for %s (%s)", resp.status_code, config.state_abbr, url,
                 )
+                if not suppress_alerts and resp.status_code in (403, 404):
+                    await self._broadcast_feed_dead(
+                        config, url,
+                        f"HTTP {resp.status_code} — page may have moved or is blocking requests",
+                    )
                 return None
         except httpx.HTTPError:
             logger.warning("HTTP error fetching %s", url)
+            return None
+
+        waf = self._detect_waf_block(resp.text)
+        if waf:
+            logger.warning(
+                "WAF/bot protection detected for %s (%s): %s",
+                config.state_abbr, url, waf,
+            )
+            await self._broadcast_feed_dead(
+                config, url,
+                f"Bot protection detected ({waf}) — site requires browser-based scraping",
+            )
             return None
 
         soup = BeautifulSoup(resp.text, "lxml")
@@ -198,7 +313,7 @@ class GovernorScraperWorker(BaseWorker):
             date_el = li.select_one(config.date_selector)
 
             title = title_el.get_text(strip=True) if title_el else ""
-            date_text = date_el.get_text(strip=True) if date_el else ""
+            date_text = _extract_date_text(date_el)
             href = a_tag["href"]
 
             if not title:
@@ -207,12 +322,7 @@ class GovernorScraperWorker(BaseWorker):
             full_url = urljoin(base, href)
             slug = _slug_from_url(href)
 
-            parsed_date: datetime | None = None
-            if date_text:
-                try:
-                    parsed_date = datetime.strptime(date_text, config.date_format)
-                except ValueError:
-                    pass
+            parsed_date = _parse_press_date(date_text, config.date_format)
 
             items.append({
                 "title": title,
@@ -229,15 +339,68 @@ class GovernorScraperWorker(BaseWorker):
         client: httpx.AsyncClient,
         config: StateScraperConfig,
     ) -> list[dict] | None:
-        """Dispatch to the appropriate fetch method based on parse_mode."""
+        """Dispatch to the appropriate fetch method based on parse_mode.
+
+        Falls back to stealth browser scraping when the primary method
+        fails due to WAF blocking or dead feeds.
+        """
         mode = config.parse_mode
-        if mode == "rss":
-            return await self._fetch_rss(client, config)
         if mode == "browser":
             url = config.index_url_pattern.format(year=date.today().year)
             return await self._fetch_browser(url, config, eo_mode=False)
-        url = config.index_url_pattern.format(year=date.today().year)
-        return await self._fetch_and_parse(client, url, config)
+
+        if mode == "rss":
+            result = await self._fetch_rss(client, config)
+        else:
+            url = config.index_url_pattern.format(year=date.today().year)
+            result = await self._fetch_and_parse(client, url, config)
+
+        if result is not None:
+            return result
+
+        return await self._try_browser_fallback(config, eo_mode=False)
+
+    async def _try_browser_fallback(
+        self,
+        config: StateScraperConfig,
+        *,
+        eo_mode: bool = False,
+    ) -> list[dict] | None:
+        """Attempt to scrape via stealth Playwright as a last resort.
+
+        Skips fallback for RSS-mode states where the index URL is the feed
+        URL itself (no HTML page to scrape with existing selectors).
+        """
+        try:
+            from playwright.async_api import async_playwright  # noqa: F811
+        except ImportError:
+            return None
+
+        target_url = (
+            config.eo_index_url if eo_mode
+            else config.index_url_pattern.format(year=date.today().year)
+        )
+        if not target_url:
+            return None
+
+        if not eo_mode and config.parse_mode == "rss" and target_url == config.feed_url:
+            logger.info(
+                "Skipping browser fallback for %s — index URL is the RSS feed",
+                config.state_abbr,
+            )
+            return None
+
+        logger.info(
+            "Attempting browser fallback for %s (%s)",
+            config.state_abbr, target_url,
+        )
+        items = await self._fetch_browser(target_url, config, eo_mode=eo_mode)
+        if items:
+            logger.info(
+                "Browser fallback succeeded for %s — got %d items",
+                config.state_abbr, len(items),
+            )
+        return items
 
     async def _fetch_rss(
         self,
@@ -252,7 +415,16 @@ class GovernorScraperWorker(BaseWorker):
         try:
             await asyncio.sleep(config.crawl_delay)
             resp = await client.get(feed_url)
-            if resp.status_code != 200:
+            if resp.status_code == 404:
+                logger.warning(
+                    "RSS feed 404 for %s — feed URL likely moved: %s",
+                    config.state_abbr, feed_url,
+                )
+                await self._broadcast_feed_dead(
+                    config, feed_url, "HTTP 404 — feed URL no longer exists",
+                )
+                return None
+            if resp.status_code >= 400:
                 logger.warning(
                     "RSS HTTP %d for %s", resp.status_code, config.state_abbr,
                 )
@@ -261,8 +433,29 @@ class GovernorScraperWorker(BaseWorker):
             logger.warning("RSS HTTP error for %s", config.state_abbr)
             return None
 
+        content_type = resp.headers.get("content-type", "")
+        is_xml = any(
+            t in content_type
+            for t in ("xml", "rss", "atom", "text/xml", "application/xml")
+        )
+        looks_like_xml = resp.text.lstrip()[:100].startswith(("<?xml", "<rss", "<feed"))
+
+        if not is_xml and not looks_like_xml:
+            logger.warning(
+                "RSS feed for %s returned non-XML content-type: %s",
+                config.state_abbr, content_type,
+            )
+            await self._broadcast_feed_dead(
+                config, feed_url,
+                f"Feed returned HTML instead of XML (content-type: {content_type})",
+            )
+            return None
+
         feed = feedparser.parse(resp.text)
         if not feed.entries:
+            logger.warning(
+                "RSS feed for %s parsed but contained 0 entries", config.state_abbr,
+            )
             return None
 
         items: list[dict] = []
@@ -273,15 +466,20 @@ class GovernorScraperWorker(BaseWorker):
                 continue
 
             slug = _slug_from_url(link)
-            parsed_date: datetime | None = None
-            date_text = ""
+            # Shared parser converts struct_time to naive UTC; the previous
+            # fromtimestamp(mktime(...)) chain leaked the worker's local
+            # timezone into the stored datetime.
+            parsed_date = parse_rss_event_date(entry)
+            date_text = entry.get("published") or entry.get("updated") or ""
 
-            if hasattr(entry, "published_parsed") and entry.published_parsed:
-                parsed_date = datetime.fromtimestamp(mktime(entry.published_parsed))
-                date_text = entry.get("published", "")
-            elif hasattr(entry, "updated_parsed") and entry.updated_parsed:
-                parsed_date = datetime.fromtimestamp(mktime(entry.updated_parsed))
-                date_text = entry.get("updated", "")
+            raw_summary = (
+                entry.get("summary", "")
+                or entry.get("description", "")
+            )
+            content_list = entry.get("content")
+            if not raw_summary and isinstance(content_list, list) and content_list:
+                raw_summary = content_list[0].get("value", "")
+            summary = strip_html(raw_summary, 500) if raw_summary else None
 
             items.append({
                 "title": title,
@@ -289,6 +487,7 @@ class GovernorScraperWorker(BaseWorker):
                 "slug": slug,
                 "date_text": date_text,
                 "parsed_date": parsed_date,
+                "summary": summary,
             })
 
         return items if items else None
@@ -298,25 +497,36 @@ class GovernorScraperWorker(BaseWorker):
         client: httpx.AsyncClient,
         config: StateScraperConfig,
     ) -> list[dict] | None:
-        """Dispatch to the appropriate EO fetch method based on eo_parse_mode."""
+        """Dispatch to the appropriate EO fetch method based on eo_parse_mode.
+
+        Falls back to stealth browser scraping when the primary method fails.
+        """
         mode = config.eo_parse_mode or "html"
-        if mode == "html":
-            return await self._fetch_eo_html(client, config)
-        if mode == "aspnet_form":
-            return await self._fetch_aspnet_form(client, config)
-        if mode == "coldfusion_url":
-            return await self._fetch_coldfusion_url(client, config)
-        if mode == "contentdm":
-            return await self._fetch_contentdm(client, config)
         if mode == "browser":
             url = config.eo_index_url
             if not url:
                 return None
             return await self._fetch_browser(url, config, eo_mode=True)
-        logger.warning(
-            "Unknown eo_parse_mode %s for %s", mode, config.state_abbr,
-        )
-        return None
+
+        result: list[dict] | None = None
+        if mode == "html":
+            result = await self._fetch_eo_html(client, config)
+        elif mode == "aspnet_form":
+            result = await self._fetch_aspnet_form(client, config)
+        elif mode == "coldfusion_url":
+            result = await self._fetch_coldfusion_url(client, config)
+        elif mode == "contentdm":
+            result = await self._fetch_contentdm(client, config)
+        else:
+            logger.warning(
+                "Unknown eo_parse_mode %s for %s", mode, config.state_abbr,
+            )
+            return None
+
+        if result is not None:
+            return result
+
+        return await self._try_browser_fallback(config, eo_mode=True)
 
     async def _fetch_eo_html(
         self,
@@ -337,6 +547,17 @@ class GovernorScraperWorker(BaseWorker):
                 return None
         except httpx.HTTPError:
             logger.warning("EO page HTTP error for %s", config.state_abbr)
+            return None
+
+        waf = self._detect_waf_block(resp.text)
+        if waf:
+            logger.warning(
+                "WAF/bot protection on EO page for %s: %s", config.state_abbr, waf,
+            )
+            await self._broadcast_feed_dead(
+                config, config.eo_index_url,
+                f"Bot protection detected on EO page ({waf})",
+            )
             return None
 
         soup = BeautifulSoup(resp.text, "lxml")
@@ -368,7 +589,7 @@ class GovernorScraperWorker(BaseWorker):
                 title_el.get_text(strip=True) if title_el
                 else a_tag.get_text(strip=True)
             )
-            date_text = date_el.get_text(strip=True) if date_el else ""
+            date_text = _extract_date_text(date_el)
             href = a_tag["href"]
 
             if not title:
@@ -377,12 +598,7 @@ class GovernorScraperWorker(BaseWorker):
             full_url = href if href.startswith("http") else urljoin(base, href)
             slug = _slug_from_url(href)
 
-            parsed_date: datetime | None = None
-            if date_text and dt_fmt:
-                try:
-                    parsed_date = datetime.strptime(date_text, dt_fmt)
-                except ValueError:
-                    pass
+            parsed_date = _parse_press_date(date_text, dt_fmt)
 
             items.append({
                 "title": title,
@@ -475,13 +691,8 @@ class GovernorScraperWorker(BaseWorker):
                 else _slug_from_url(title.replace(" ", "-").lower()[:50])
             )
 
-            parsed_date: datetime | None = None
-            if date_text:
-                dt_fmt = config.eo_date_format or "%m/%d/%y"
-                try:
-                    parsed_date = datetime.strptime(date_text.strip(), dt_fmt)
-                except ValueError:
-                    pass
+            dt_fmt = config.eo_date_format or "%m/%d/%y"
+            parsed_date = _parse_press_date(date_text, dt_fmt)
 
             items.append({
                 "title": title,
@@ -553,13 +764,8 @@ class GovernorScraperWorker(BaseWorker):
                 else _slug_from_url(title.replace(" ", "-").lower()[:50])
             )
 
-            parsed_date: datetime | None = None
-            if date_text:
-                dt_fmt = config.eo_date_format or "%m/%d/%Y"
-                try:
-                    parsed_date = datetime.strptime(date_text.strip(), dt_fmt)
-                except ValueError:
-                    pass
+            dt_fmt = config.eo_date_format or "%m/%d/%Y"
+            parsed_date = _parse_press_date(date_text, dt_fmt)
 
             items.append({
                 "title": title,
@@ -619,14 +825,9 @@ class GovernorScraperWorker(BaseWorker):
                 else _slug_from_url(title.replace(" ", "-").lower()[:50])
             )
 
-            parsed_date: datetime | None = None
-            if date_text:
-                for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%B %d, %Y", "%Y"):
-                    try:
-                        parsed_date = datetime.strptime(date_text, fmt)
-                        break
-                    except ValueError:
-                        continue
+            parsed_date = parse_html_event_date(
+                date_text, ("%Y-%m-%d", "%m/%d/%Y", "%B %d, %Y", "%Y"),
+            ) if date_text else None
 
             items.append({
                 "title": title,
@@ -639,6 +840,29 @@ class GovernorScraperWorker(BaseWorker):
 
         return items if items else None
 
+    async def _launch_stealth_browser(self):
+        """Launch a Playwright Chromium browser with anti-detection measures.
+
+        Delegates to the shared stealth_browser module for the stealth JS
+        and launch configuration so all workers share the same patches.
+        """
+        from playwright.async_api import async_playwright
+
+        from app.workers.stealth_browser import _STEALTH_JS, _USER_AGENT
+
+        pw = await async_playwright().start()
+        browser = await pw.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled"],
+        )
+        ctx = await browser.new_context(
+            user_agent=_USER_AGENT,
+            viewport={"width": 1920, "height": 1080},
+            locale="en-US",
+        )
+        await ctx.add_init_script(_STEALTH_JS)
+        return pw, browser, ctx
+
     async def _fetch_browser(
         self,
         url: str,
@@ -646,27 +870,40 @@ class GovernorScraperWorker(BaseWorker):
         *,
         eo_mode: bool = False,
     ) -> list[dict] | None:
-        """Fetch items using Playwright headless browser (MN pattern)."""
+        """Fetch items using Playwright headless browser with stealth."""
         try:
-            from playwright.async_api import async_playwright
+            from playwright.async_api import async_playwright  # noqa: F811
         except ImportError:
             logger.error(
                 "playwright not installed — cannot scrape %s", config.state_abbr,
             )
             return None
 
+        feed_api = (
+            config.eo_feed_api_path if eo_mode else config.feed_api_path
+        )
+        if feed_api:
+            return await self._fetch_browser_xml_api(
+                url, config, feed_api, eo_mode=eo_mode,
+            )
+
+        pw = browser = ctx = None
         try:
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                page = await browser.new_page()
-                await page.goto(url, wait_until="networkidle", timeout=60000)
-                html = await page.content()
-                await browser.close()
+            pw, browser, ctx = await self._launch_stealth_browser()
+            page = await ctx.new_page()
+            await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            await page.wait_for_timeout(10000)
+            html = await page.content()
         except Exception:
             logger.exception(
                 "Playwright failed for %s (%s)", config.state_abbr, url,
             )
             return None
+        finally:
+            if browser:
+                await browser.close()
+            if pw:
+                await pw.stop()
 
         soup = BeautifulSoup(html, "lxml")
 
@@ -705,7 +942,7 @@ class GovernorScraperWorker(BaseWorker):
                 title_el.get_text(strip=True) if title_el
                 else a_tag.get_text(strip=True)
             )
-            date_text = date_el.get_text(strip=True) if date_el else ""
+            date_text = _extract_date_text(date_el)
             href = a_tag["href"]
 
             if not title:
@@ -714,12 +951,7 @@ class GovernorScraperWorker(BaseWorker):
             full_url = href if href.startswith("http") else urljoin(base, href)
             slug = _slug_from_url(href)
 
-            parsed_date: datetime | None = None
-            if date_text and dt_fmt:
-                try:
-                    parsed_date = datetime.strptime(date_text, dt_fmt)
-                except ValueError:
-                    pass
+            parsed_date = _parse_press_date(date_text, dt_fmt)
 
             item: dict = {
                 "title": title,
@@ -728,6 +960,127 @@ class GovernorScraperWorker(BaseWorker):
                 "date_text": date_text,
                 "parsed_date": parsed_date,
             }
+            if eo_mode:
+                item["classification"] = "executive_order"
+            items.append(item)
+
+        return items if items else None
+
+    async def _fetch_browser_xml_api(
+        self,
+        landing_url: str,
+        config: StateScraperConfig,
+        api_path: str,
+        *,
+        eo_mode: bool = False,
+    ) -> list[dict] | None:
+        """Load a landing page via stealth browser, then fetch an XML REST
+        API from within the page context (bypasses WAF cookie gates)."""
+        pw = browser = ctx = None
+        try:
+            pw, browser, ctx = await self._launch_stealth_browser()
+            page = await ctx.new_page()
+            await page.goto(
+                landing_url, wait_until="domcontentloaded", timeout=30000,
+            )
+            await page.wait_for_timeout(5000)
+
+            xml_text: str = await page.evaluate(
+                """async (apiPath) => {
+                    const resp = await fetch(apiPath);
+                    if (!resp.ok) return '';
+                    return await resp.text();
+                }""",
+                api_path,
+            )
+            if not xml_text:
+                logger.warning(
+                    "Empty XML API response for %s from %s",
+                    config.state_abbr, api_path,
+                )
+                return None
+        except Exception:
+            logger.exception(
+                "Playwright XML-API fetch failed for %s (%s)",
+                config.state_abbr, api_path,
+            )
+            return None
+        finally:
+            if browser:
+                await browser.close()
+            if pw:
+                await pw.stop()
+
+        return self._parse_mn_xml(xml_text, config, eo_mode=eo_mode)
+
+    def _parse_mn_xml(
+        self,
+        xml_text: str,
+        config: StateScraperConfig,
+        *,
+        eo_mode: bool = False,
+    ) -> list[dict] | None:
+        """Parse the MN.gov Tridion CMS XML feed into standard item dicts."""
+        soup = BeautifulSoup(xml_text, "lxml-xml")
+        list_items = soup.find_all("list")
+        if not list_items:
+            return None
+
+        base = f"https://{config.base_domain}"
+        detail_page = (
+            config.eo_index_url if eo_mode else config.index_url_pattern
+        )
+
+        items: list[dict] = []
+        for el in list_items:
+            raw_title_tag = el.find("title")
+            short_desc_tag = el.find("ShortDescription")
+            date_tag = el.find("Date")
+            url_tag = el.find("url")
+
+            if not raw_title_tag:
+                continue
+            raw_title = raw_title_tag.text.strip()
+            title = re.sub(r"^\d{1,2}\.\d{1,2}\.\d{2,4}\s+", "", raw_title)
+            if not title:
+                continue
+
+            parsed_date: datetime | None = None
+            date_text = ""
+            if date_tag:
+                date_text = date_tag.text.strip()
+                try:
+                    parsed_date = datetime.fromisoformat(
+                        date_text.replace("Z", "+00:00"),
+                    )
+                except ValueError:
+                    pass
+
+            tcm_id = ""
+            if url_tag:
+                url_raw = url_tag.text.strip()
+                tcm_match = re.search(
+                    r'destination="tcm:(\d+-\d+)"', url_raw,
+                )
+                if tcm_match:
+                    tcm_id = tcm_match.group(1)
+
+            if tcm_id and detail_page:
+                full_url = f"{detail_page}?id={tcm_id}"
+            else:
+                full_url = detail_page or base
+
+            slug = tcm_id or _slug_from_url(full_url)
+
+            item: dict = {
+                "title": title,
+                "url": full_url,
+                "slug": slug,
+                "date_text": date_text,
+                "parsed_date": parsed_date,
+            }
+            if short_desc_tag:
+                item["description"] = short_desc_tag.text.strip()
             if eo_mode:
                 item["classification"] = "executive_order"
             items.append(item)
@@ -749,12 +1102,14 @@ class GovernorScraperWorker(BaseWorker):
             title = item["title"]
             url = item["url"]
             parsed_date = item["parsed_date"]
+            summary = item.get("summary") or None
 
             classification = item.get("classification") or _classify(title, url)
 
             try:
                 async with async_session() as db:
                     if classification == "executive_order":
+                        clean_title, order_number = normalize_eo_title(title, url)
                         sid = f"gov_scraper:{config.state_abbr}:eo:{slug}"
                         existing = await db.execute(
                             select(ExecutiveOrder.id)
@@ -770,8 +1125,9 @@ class GovernorScraperWorker(BaseWorker):
                         db.add(ExecutiveOrder(
                             jurisdiction_id=jurisdiction_id,
                             source_id=sid,
-                            title=title[:2000],
-                            summary=None,
+                            order_number=order_number,
+                            title=clean_title[:2000],
+                            summary=summary[:2000] if summary else None,
                             signing_date=parsed_date,
                             status="signed",
                             full_text_url=url,
@@ -781,7 +1137,7 @@ class GovernorScraperWorker(BaseWorker):
                         results.append({
                             "type": "executive_order",
                             "state": config.state_abbr,
-                            "title": title[:80],
+                            "title": clean_title[:80],
                         })
 
                     elif classification == "guidance":
@@ -799,7 +1155,8 @@ class GovernorScraperWorker(BaseWorker):
                             source_id=sid,
                             agency=f"{config.state_abbr} Governor's Office",
                             title=title[:2000],
-                            summary=None,
+                            summary=summary[:2000] if summary else None,
+                            category=classify_guidance_category(title, url),
                             effective_date=parsed_date,
                             source_url=url,
                             status="active",
@@ -830,7 +1187,7 @@ class GovernorScraperWorker(BaseWorker):
                             source=f"{config.state_abbr} Governor Press Office",
                             event_type="state_press",
                             title=title[:2000],
-                            summary=None,
+                            summary=summary[:2000] if summary else None,
                             published_at=parsed_date,
                             url=url,
                             governor_label=governor_label,
@@ -925,8 +1282,12 @@ class GovernorScraperWorker(BaseWorker):
                 )
                 all_results.extend(results)
         elif not config.skip_press:
+            current_year_url = config.index_url_pattern.format(year=date.today().year)
             for url in config.year_urls():
-                items = await self._fetch_and_parse(client, url, config)
+                is_historical = url != current_year_url
+                items = await self._fetch_and_parse(
+                    client, url, config, suppress_alerts=is_historical,
+                )
                 if items is None:
                     continue
                 results = await self._persist_items(
@@ -1010,6 +1371,26 @@ class GovernorScraperWorker(BaseWorker):
             row = result.scalar_one_or_none()
             return row
 
+    _feed_dead_notified: set[str] = set()
+
+    async def _broadcast_feed_dead(
+        self,
+        config: StateScraperConfig,
+        feed_url: str,
+        reason: str,
+    ) -> None:
+        """Broadcast a feed_dead alert once per process lifetime per state."""
+        if config.state_abbr in self._feed_dead_notified:
+            return
+        self._feed_dead_notified.add(config.state_abbr)
+        await self._broadcast_event("feed_dead", {
+            "state": config.state_abbr,
+            "state_name": config.state_name,
+            "feed_url": feed_url,
+            "parse_mode": config.parse_mode,
+            "reason": reason,
+        })
+
     @staticmethod
     async def _broadcast_event(event_type: str, data: dict) -> None:
         try:
@@ -1036,7 +1417,7 @@ class GovernorReconWorker(BaseWorker):
         async with httpx.AsyncClient(
             timeout=30.0,
             follow_redirects=True,
-            headers={"User-Agent": "GovDashboard/1.0"},
+            headers=_GOVERNOR_HTTP_HEADERS,
         ) as client:
             for abbr, config in STATE_CONFIGS.items():
                 if config.skip:

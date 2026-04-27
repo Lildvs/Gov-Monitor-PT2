@@ -25,6 +25,7 @@ describe("API type completeness", () => {
       comment_end_date: null,
       source_url: null,
       status: "proposed",
+      jurisdiction_abbreviation: null,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     };
@@ -90,7 +91,7 @@ describe("API type completeness", () => {
     expect(ct.committee).toBe("Senate Armed Services");
   });
 
-  it("GuidanceDocument has document_type", () => {
+  it("GuidanceDocument has category and effective_date", () => {
     const gd: GuidanceDocument = {
       id: 1,
       jurisdiction_id: 1,
@@ -99,13 +100,13 @@ describe("API type completeness", () => {
       title: "Test Guidance",
       summary: null,
       agency: "EPA",
-      document_type: "guidance",
-      published_date: null,
-      url: null,
+      category: "advisory",
+      effective_date: null,
+      source_url: null,
       status: "active",
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     };
-    expect(gd.document_type).toBe("guidance");
+    expect(gd.category).toBe("advisory");
   });
 });

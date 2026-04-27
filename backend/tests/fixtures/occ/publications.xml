@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>OCC Publications</title>
+    <link>https://occ.gov/publications-and-resources/publications/index.html</link>
+    <description>Publications</description>
+    <item>
+      <title>Comptroller's Handbook: Allowance for Credit Losses (revised)</title>
+      <link>https://occ.gov/publications-and-resources/publications/pub-ch-allowance-2026.html</link>
+      <description>Revised handbook section.</description>
+      <pubDate>Thu, 03 Apr 2026 12:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

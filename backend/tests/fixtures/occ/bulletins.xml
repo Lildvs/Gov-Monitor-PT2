@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>OCC Bulletins</title>
+    <link>https://occ.gov/news-issuances/bulletins/index.html</link>
+    <description>Bulletins</description>
+    <item>
+      <title>OCC Bulletin 2026-12: Operational Risk Management</title>
+      <link>https://occ.gov/news-issuances/bulletins/2026/bulletin-2026-12.html</link>
+      <description>Updated guidance on operational risk management for national banks and federal savings associations.</description>
+      <pubDate>Mon, 14 Apr 2026 14:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>OCC Bulletin 2026-11: Third-Party Risk Management</title>
+      <link>https://occ.gov/news-issuances/bulletins/2026/bulletin-2026-11.html</link>
+      <description>Revised TPRM expectations.</description>
+      <pubDate>Mon, 07 Apr 2026 14:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import async_session
+from app.dateutils import parse_iso_event_date
 from app.models.jurisdiction import Jurisdiction
 from app.models.press_event import PressEvent
 from app.models.regulatory_action import RegulatoryAction
@@ -24,20 +25,9 @@ DOCKETS_URL = f"{BASE_URL}/dockets"
 COMMENTS_URL = f"{BASE_URL}/comments"
 
 
-def _strip_tz(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    return dt.replace(tzinfo=None)
-
-
 def _parse_date(val: str | None) -> datetime | None:
-    if not val:
-        return None
-    try:
-        dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-        return _strip_tz(dt)
-    except (ValueError, AttributeError):
-        return None
+    """Wrap shared parser; converts ``Z``-suffixed and offset-aware ISO to naive UTC."""
+    return parse_iso_event_date(val)
 
 
 class RegulationsGovWorker(BaseWorker):
@@ -131,8 +121,7 @@ class RegulationsGovWorker(BaseWorker):
                     if doc_type == "Notice":
                         status = "notice"
 
-                    object_id = attrs.get("objectId", doc_id)
-                    source_url = f"https://www.regulations.gov/document/{object_id}"
+                    source_url = f"https://www.regulations.gov/document/{doc_id}"
 
                     ra = RegulatoryAction(
                         jurisdiction_id=federal_id,
@@ -306,8 +295,7 @@ class RegulationsGovWorker(BaseWorker):
                     title = str(attrs.get("title", "(no title)"))
                     body = attrs.get("comment") or attrs.get("summary")
                     posted = _parse_date(attrs.get("postedDate"))
-                    object_id = attrs.get("objectId", comment_id)
-                    url = f"https://www.regulations.gov/comment/{object_id}"
+                    url = f"https://www.regulations.gov/comment/{comment_id}"
 
                     pe = PressEvent(
                         jurisdiction_id=federal_id,

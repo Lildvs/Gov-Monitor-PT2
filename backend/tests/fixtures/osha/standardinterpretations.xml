@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>OSHA — Standard Interpretations</title>
+    <link>https://www.osha.gov/laws-regs/standardinterpretations</link>
+    <description>Latest OSHA Letters of Interpretation (rolling 5)</description>
+    <item>
+      <title>Application of 1910.146 to confined-space rescue training</title>
+      <link>https://www.osha.gov/laws-regs/standardinterpretations/2026-04-10</link>
+      <description>Letter of interpretation regarding training requirements for permit-required confined-space rescue teams.</description>
+      <pubDate>Fri, 10 Apr 2026 00:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.osha.gov/laws-regs/standardinterpretations/2026-04-10</guid>
+    </item>
+    <item>
+      <title>Clarification of personal protective equipment selection 1910.132</title>
+      <link>https://www.osha.gov/laws-regs/standardinterpretations/2026-03-28-0</link>
+      <description>Employer obligations under the PPE general requirements standard.</description>
+      <pubDate>Fri, 28 Mar 2026 00:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.osha.gov/laws-regs/standardinterpretations/2026-03-28-0</guid>
+    </item>
+    <item>
+      <title>Bloodborne pathogens standard 1910.1030 — laundry handling</title>
+      <link>https://www.osha.gov/laws-regs/standardinterpretations/2026-03-15</link>
+      <description>Application of the bloodborne pathogens standard to off-site laundry contractors.</description>
+      <pubDate>Sat, 15 Mar 2026 00:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.osha.gov/laws-regs/standardinterpretations/2026-03-15</guid>
+    </item>
+    <item>
+      <title>Hazard Communication 1910.1200 — SDS retention</title>
+      <link>https://www.osha.gov/laws-regs/standardinterpretations/2026-02-22</link>
+      <description>How long employers must retain superseded safety data sheets.</description>
+      <pubDate>Sun, 22 Feb 2026 00:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.osha.gov/laws-regs/standardinterpretations/2026-02-22</guid>
+    </item>
+    <item>
+      <title>Walking-Working Surfaces 1910.30 — competent person training intervals</title>
+      <link>https://www.osha.gov/laws-regs/standardinterpretations/2026-02-05</link>
+      <description>Frequency of refresher training for designated competent persons.</description>
+      <pubDate>Thu, 05 Feb 2026 00:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.osha.gov/laws-regs/standardinterpretations/2026-02-05</guid>
+    </item>
+  </channel>
+</rss>

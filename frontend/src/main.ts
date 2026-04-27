@@ -1,6 +1,6 @@
 import "./style.css";
 import { renderHeader, setWsStatus } from "./components/header.js";
-import { renderStatsBar } from "./components/statsbar.js";
+import { renderStatsBar, completeUpdate } from "./components/statsbar.js";
 import { renderSidebar } from "./components/sidebar.js";
 import { initNotifications, showNotification } from "./components/notifications.js";
 import { govWs } from "./utils/websocket.js";
@@ -11,6 +11,7 @@ import {
   showGovernorTransitionWarning,
   showGovernorChangeDetected,
   showManualUpdateNeeded,
+  showFeedDeadAlert,
 } from "./components/scraper-alert.js";
 import { renderMapView, showStatePanel, refreshMapData } from "./views/map-view.js";
 import type { JurisdictionActivity } from "./types/api.js";
@@ -77,7 +78,7 @@ function switchView(viewId: ViewId): void {
 const loadedViews = new Set<ViewId>();
 
 async function loadView(viewId: ViewId): Promise<void> {
-  const noCacheViews: ViewId[] = ["search", "worker-health"];
+  const noCacheViews: ViewId[] = ["search", "worker-health", "judicial"];
   if (loadedViews.has(viewId) && !noCacheViews.includes(viewId)) return;
   loadedViews.add(viewId);
 
@@ -104,12 +105,17 @@ async function loadView(viewId: ViewId): Promise<void> {
   try {
     await viewLoaders[viewId]();
   } catch {
-    container.innerHTML = `
-      <div class="empty">
-        <div class="empty__icon">⚠</div>
-        <div class="empty__text">Failed to load view</div>
-      </div>
-    `;
+    container.replaceChildren();
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    const icon = document.createElement("div");
+    icon.className = "empty__icon";
+    icon.textContent = "\u26A0";
+    const text = document.createElement("div");
+    text.className = "empty__text";
+    text.textContent = "Failed to load view";
+    empty.append(icon, text);
+    container.appendChild(empty);
   }
 }
 
@@ -139,7 +145,7 @@ function handleStateClick(
         "Regulatory Actions": activity.regulatory_actions,
         "Judicial Decisions": activity.judicial_decisions,
         "Press Events": activity.press_events,
-        Interviews: activity.interviews,
+        Testimonies: activity.interviews,
         "Guidance Documents": activity.guidance_documents,
       }
     : {
@@ -148,7 +154,7 @@ function handleStateClick(
         "Regulatory Actions": 0,
         "Judicial Decisions": 0,
         "Press Events": 0,
-        Interviews: 0,
+        Testimonies: 0,
         "Guidance Documents": 0,
       };
 
@@ -156,12 +162,24 @@ function handleStateClick(
   showStatePanel(stateName, data, notes);
 }
 
+function onUpdateDone(): void {
+  const mapWasLoaded = loadedViews.has("map");
+  loadedViews.clear();
+  if (mapWasLoaded) loadedViews.add("map");
+
+  if (currentView !== "map") {
+    loadView(currentView);
+  }
+  refreshMapData();
+  refreshStats();
+}
+
 async function refreshStats(): Promise<void> {
   try {
     stats = await fetchStats();
-    renderStatsBar(statsBarEl, stats, switchView);
+    renderStatsBar(statsBarEl, stats, switchView, onUpdateDone);
   } catch {
-    renderStatsBar(statsBarEl, null, switchView);
+    renderStatsBar(statsBarEl, null, switchView, onUpdateDone);
   }
 }
 
@@ -174,12 +192,18 @@ function initWebSocket(): void {
     const raw = msg as unknown as Record<string, unknown>;
 
     switch (msg.type) {
-      case "data_update":
+      case "data_update": {
+        const mapWasLoaded = loadedViews.has("map");
         loadedViews.clear();
-        loadView(currentView);
-        refreshStats();
+        if (mapWasLoaded) loadedViews.add("map");
+
+        if (currentView !== "map") {
+          loadView(currentView);
+        }
         refreshMapData();
+        refreshStats();
         break;
+      }
       case "scraper_alert":
         showScraperAlert(raw as unknown as Parameters<typeof showScraperAlert>[0]);
         break;
@@ -194,6 +218,12 @@ function initWebSocket(): void {
         break;
       case "governor_manual_update_needed":
         showManualUpdateNeeded(raw as unknown as Parameters<typeof showManualUpdateNeeded>[0]);
+        break;
+      case "feed_dead":
+        showFeedDeadAlert(raw as unknown as Parameters<typeof showFeedDeadAlert>[0]);
+        break;
+      case "update_complete":
+        completeUpdate();
         break;
     }
   });

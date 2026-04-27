@@ -1,16 +1,31 @@
-import { fetchExecutiveOrders, fetchOrganizations } from "../api/endpoints.js";
-import { renderOrgFilter } from "../components/org-filter.js";
-import { formatDate, truncate, statusColor } from "../utils/format.js";
-import type { ExecutiveOrder, Organization } from "../types/api.js";
+import { fetchExecutiveOrders, fetchJurisdictions } from "../api/endpoints.js";
+import { applyEventDate, truncate, statusColor } from "../utils/format.js";
+import type { ExecutiveOrder, Jurisdiction } from "../types/api.js";
+
+function eoDisplayTitle(eo: ExecutiveOrder): string {
+  const abbr = eo.jurisdiction_abbreviation;
+  const suffix = abbr === "US" ? "US Fed" : (abbr ?? "");
+
+  let label: string;
+  const titleStartsWithEO = /^executive order\b/i.test(eo.title);
+
+  if (eo.order_number && !titleStartsWithEO) {
+    label = `EO ${eo.order_number}: ${truncate(eo.title, 110)}`;
+  } else {
+    label = truncate(eo.title, 120);
+  }
+
+  return suffix ? `${label} <span class="timeline__jurisdiction">- ${suffix}</span>` : label;
+}
 
 export async function renderExecutiveView(container: HTMLElement): Promise<void> {
   container.innerHTML = '<div class="loading">Loading executive orders...</div>';
 
-  let selectedOrg: number | null = null;
-  let orgs: Organization[] = [];
+  let selectedJurisdiction: number | null = null;
+  let jurisdictions: Jurisdiction[] = [];
 
   try {
-    orgs = await fetchOrganizations({ limit: 200 });
+    jurisdictions = await fetchJurisdictions();
   } catch {
     /* empty */
   }
@@ -20,7 +35,7 @@ export async function renderExecutiveView(container: HTMLElement): Promise<void>
     try {
       orders = await fetchExecutiveOrders({
         limit: 200,
-        organization_id: selectedOrg ?? undefined,
+        jurisdiction_id: selectedJurisdiction ?? undefined,
       });
     } catch {
       /* empty */
@@ -37,15 +52,26 @@ export async function renderExecutiveView(container: HTMLElement): Promise<void>
     const filterBar = document.createElement("div");
     filterBar.className = "filter-bar";
 
-    const label = document.createElement("span");
-    label.className = "filter-bar__label";
-    label.textContent = "Issuing Agency";
-    filterBar.appendChild(label);
+    const jLabel = document.createElement("span");
+    jLabel.className = "filter-bar__label";
+    jLabel.textContent = "Jurisdiction";
+    filterBar.appendChild(jLabel);
 
-    renderOrgFilter(filterBar, orgs, selectedOrg, (id) => {
-      selectedOrg = id;
+    const jSelect = document.createElement("select");
+    jSelect.className = "filter-bar__select";
+    jSelect.innerHTML = '<option value="">All Jurisdictions</option>';
+    for (const j of jurisdictions) {
+      const o = document.createElement("option");
+      o.value = String(j.id);
+      o.textContent = `${j.abbreviation} - ${j.name}`;
+      if (selectedJurisdiction === j.id) o.selected = true;
+      jSelect.appendChild(o);
+    }
+    jSelect.addEventListener("change", () => {
+      selectedJurisdiction = jSelect.value ? Number(jSelect.value) : null;
       loadAndRender();
     });
+    filterBar.appendChild(jSelect);
 
     container.appendChild(filterBar);
 
@@ -60,7 +86,7 @@ export async function renderExecutiveView(container: HTMLElement): Promise<void>
     if (orders.length === 0) {
       container.innerHTML += `
         <div class="empty">
-          <div class="empty__icon">✍</div>
+          <div class="empty__icon">&#x270D;</div>
           <div class="empty__text">No executive orders found</div>
         </div>
       `;
@@ -71,27 +97,35 @@ export async function renderExecutiveView(container: HTMLElement): Promise<void>
     timeline.className = "timeline";
 
     for (const eo of orders) {
+      const summaryHtml = eo.summary
+        ? `<div class="timeline__summary">${truncate(eo.summary, 200)}</div>`
+        : "";
+
       const item = document.createElement("div");
       item.className = "timeline__item";
       item.innerHTML = `
         <div class="timeline__marker">
-          <div class="timeline__date">${formatDate(eo.signing_date)}</div>
+          <div class="timeline__date"></div>
           <div class="timeline__dot"></div>
           <div class="timeline__line"></div>
         </div>
-        <div class="timeline__content">
-          <div class="timeline__title">${eo.order_number ? `EO ${eo.order_number}: ` : ""}${truncate(eo.title, 120)}</div>
-          <div class="timeline__summary">${truncate(eo.summary, 250)}</div>
+        <div class="timeline__content${eo.full_text_url ? " timeline__content--linked" : ""}">
+          <div class="timeline__title">${eoDisplayTitle(eo)}</div>
+          ${summaryHtml}
           <div class="timeline__meta">
             <span class="card__badge" style="background: ${statusColor(eo.status)}30; color: ${statusColor(eo.status)}">${eo.status}</span>
             ${eo.federal_register_number ? `<span>FR# ${eo.federal_register_number}</span>` : ""}
+            ${eo.governor_label ? `<span class="timeline__governor">${eo.governor_label}</span>` : ""}
           </div>
         </div>
       `;
 
+      const dateEl = item.querySelector<HTMLElement>(".timeline__date");
+      if (dateEl) applyEventDate(dateEl, eo.signing_date, eo.created_at);
+
       if (eo.full_text_url) {
         const content = item.querySelector(".timeline__content");
-        content?.addEventListener("click", () => window.open(eo.full_text_url!, "_blank"));
+        content?.addEventListener("click", () => window.open(eo.full_text_url!, "_blank", "noopener"));
       }
 
       timeline.appendChild(item);

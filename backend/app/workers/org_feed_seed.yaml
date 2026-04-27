@@ -43,10 +43,10 @@ feeds:
       poll_interval_minutes: 15
 
   USCG:
-    - url: https://www.news.coastguard.mil/rss/
-      feed_type: rss
+    - url: https://www.news.uscg.mil/
+      feed_type: scrape
       content_type: press
-      poll_interval_minutes: 15
+      poll_interval_minutes: 60
 
   NSA:
     - url: https://www.nsa.gov/Press-Room/Cybersecurity-Advisories-Guidance/
@@ -67,7 +67,11 @@ feeds:
       poll_interval_minutes: 120
 
   NRO:
-    - url: https://www.nro.gov/news/
+    - url: https://www.nro.gov/news-media-featured-stories/
+      feed_type: scrape
+      content_type: intel
+      poll_interval_minutes: 120
+    - url: https://www.nro.gov/news-media-featured-stories/news-media-press-releases/
       feed_type: scrape
       content_type: press
       poll_interval_minutes: 120

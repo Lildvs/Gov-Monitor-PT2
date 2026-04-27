@@ -1,4 +1,5 @@
-"""C-SPAN transcript/interview worker -- polls C-SPAN RSS feeds."""
+"""Congressional content worker -- polls GovInfo RSS feeds for bills,
+hearings, and reports (replaces discontinued C-SPAN RSS feeds)."""
 
 from __future__ import annotations
 
@@ -11,30 +12,22 @@ import httpx
 from sqlalchemy import select
 
 from app.database import async_session
+from app.dateutils import parse_rss_event_date
 from app.models.interview import Interview
 from app.workers.base import BaseWorker
 
 logger = logging.getLogger(__name__)
 
 CSPAN_FEEDS = [
-    "https://www.c-span.org/feeds/congress",
-    "https://www.c-span.org/feeds/recent",
+    "https://www.govinfo.gov/rss/bills.xml",
+    "https://www.govinfo.gov/rss/chrg.xml",
+    "https://www.govinfo.gov/rss/crpt.xml",
 ]
 
 
 def _entry_id(feed_url: str, link: str, title: str) -> str:
     raw = f"cspan:{feed_url}|{link}|{title}"
     return hashlib.sha256(raw.encode()).hexdigest()[:40]
-
-
-def _parse_published(entry: dict) -> datetime | None:
-    published = entry.get("published_parsed") or entry.get("updated_parsed")
-    if published:
-        try:
-            return datetime(*published[:6])
-        except (TypeError, ValueError):
-            return None
-    return None
 
 
 class CSpanWorker(BaseWorker):
@@ -68,7 +61,7 @@ class CSpanWorker(BaseWorker):
                             "summary": summary or None,
                             "video_url": link or None,
                             "transcript_url": None,
-                            "published_at": _parse_published(entry),
+                            "published_at": parse_rss_event_date(entry),
                             "source": "C-SPAN",
                         })
                 except Exception:

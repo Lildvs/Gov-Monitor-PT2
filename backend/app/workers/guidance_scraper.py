@@ -11,9 +11,11 @@ import httpx
 from sqlalchemy import select
 
 from app.database import async_session
+from app.dateutils import parse_rss_event_date
 from app.models.guidance_document import GuidanceDocument
 from app.models.jurisdiction import Jurisdiction
 from app.models.organization import Organization, OrganizationFeed
+from app.utils import classify_guidance_category
 from app.workers.base import BaseWorker
 
 logger = logging.getLogger(__name__)
@@ -22,16 +24,6 @@ logger = logging.getLogger(__name__)
 def _entry_id(feed_url: str, link: str, title: str) -> str:
     raw = f"guidance:{feed_url}|{link}|{title}"
     return hashlib.sha256(raw.encode()).hexdigest()[:40]
-
-
-def _parse_published(entry: dict) -> datetime | None:
-    published = entry.get("published_parsed") or entry.get("updated_parsed")
-    if published:
-        try:
-            return datetime(*published[:6])
-        except (TypeError, ValueError):
-            return None
-    return None
 
 
 class GuidanceScraperWorker(BaseWorker):
@@ -97,8 +89,9 @@ class GuidanceScraperWorker(BaseWorker):
                             "agency": agency_name,
                             "title": title,
                             "summary": summary or None,
+                            "category": classify_guidance_category(title, link),
                             "source_url": link or None,
-                            "effective_date": _parse_published(entry),
+                            "effective_date": parse_rss_event_date(entry),
                         })
                 except Exception:
                     logger.exception("Error polling guidance feed: %s", feed.feed_url)
@@ -131,6 +124,7 @@ class GuidanceScraperWorker(BaseWorker):
                     agency=rec["agency"],
                     title=rec["title"],
                     summary=rec["summary"],
+                    category=rec.get("category"),
                     source_url=rec["source_url"],
                     effective_date=rec["effective_date"],
                 )

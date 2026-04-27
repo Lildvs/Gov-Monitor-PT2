@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0" xml:base="https://www.justice.gov/">
+  <channel>
+    <title>Justice News</title>
+    <link>https://www.justice.gov/</link>
+    <description/>
+    <language>en</language>
+    <item>
+      <title>Department of Justice Announces Indictment in Cyber Fraud Case</title>
+      <link>https://www.justice.gov/opa/pr/department-justice-announces-indictment-cyber-fraud-case</link>
+      <description>Indictment unsealed today in the Eastern District of Virginia.</description>
+      <pubDate>Wed, 15 Apr 2026 14:00:00 +0000</pubDate>
+      <guid isPermaLink="true">https://www.justice.gov/opa/pr/department-justice-announces-indictment-cyber-fraud-case</guid>
+    </item>
+    <item>
+      <title>U.S. Attorney's Office Texas Eastern District Charges Four in Conspiracy</title>
+      <link>https://www.justice.gov/usao-edtx/pr/four-charged-conspiracy</link>
+      <description>Indictment.</description>
+      <pubDate>Tue, 14 Apr 2026 18:00:00 +0000</pubDate>
+      <guid isPermaLink="true">https://www.justice.gov/usao-edtx/pr/four-charged-conspiracy</guid>
+    </item>
+    <item>
+      <title>FY26 Q4 Data Due</title>
+      <link>https://www.justice.gov/oip/event/fy26-q4-data-due</link>
+      <description/>
+      <pubDate>Fri, 30 Oct 2026 12:00:00 +0000</pubDate>
+      <guid isPermaLink="true">https://www.justice.gov/oip/event/fy26-q4-data-due</guid>
+    </item>
+    <item>
+      <title>Statement of the Attorney General on Hate Crimes Awareness Month</title>
+      <link>https://www.justice.gov/ag/page/statement-hate-crimes-awareness</link>
+      <description>Statement issued from main DOJ headquarters.</description>
+      <pubDate>Mon, 13 Apr 2026 12:00:00 +0000</pubDate>
+      <guid isPermaLink="true">https://www.justice.gov/ag/page/statement-hate-crimes-awareness</guid>
+    </item>
+    <item>
+      <title>Old Press Release From 2 Years Ago Should Be Filtered</title>
+      <link>https://www.justice.gov/opa/pr/old-2024-release</link>
+      <description>old.</description>
+      <pubDate>Mon, 01 Jan 2024 00:00:00 +0000</pubDate>
+      <guid isPermaLink="true">https://www.justice.gov/opa/pr/old-2024-release</guid>
+    </item>
+  </channel>
+</rss>

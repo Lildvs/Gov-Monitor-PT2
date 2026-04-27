@@ -8,6 +8,7 @@ import httpx
 from sqlalchemy import select
 
 from app.database import async_session
+from app.dateutils import parse_iso_event_date
 from app.models.executive_order import ExecutiveOrder
 from app.models.jurisdiction import Jurisdiction
 from app.models.regulatory_action import RegulatoryAction
@@ -17,6 +18,25 @@ logger = logging.getLogger(__name__)
 
 FEDERAL_REGISTER_DOCUMENTS_URL = (
     "https://www.federalregister.gov/api/v1/documents.json"
+)
+
+# Federal Register API supports server-side field selection via fields[].
+# Requesting only what we use shrinks responses by ~60% and keeps polite
+# bandwidth use under our 10-min poll cadence.
+FR_FIELDS: tuple[str, ...] = (
+    "document_number",
+    "type",
+    "subtype",
+    "title",
+    "abstract",
+    "html_url",
+    "pdf_url",
+    "agencies",
+    "docket_ids",
+    "signing_date",
+    "publication_date",
+    "effective_on",
+    "comments_close_on",
 )
 
 
@@ -46,13 +66,14 @@ class FederalRegisterWorker(BaseWorker):
         return "10min"
 
     async def poll(self) -> list[dict]:
-        params = [
+        params: list[tuple[str, str]] = [
             ("per_page", "20"),
             ("order", "newest"),
             ("conditions[type][]", "PRESDOCU"),
             ("conditions[type][]", "RULE"),
             ("conditions[type][]", "PRORULE"),
         ]
+        params.extend(("fields[]", field) for field in FR_FIELDS)
 
         async with httpx.AsyncClient(timeout=90.0) as client:
             await asyncio.sleep(1.0)
@@ -107,6 +128,12 @@ class FederalRegisterWorker(BaseWorker):
                         )
                         continue
                     title = doc.get("title") or "(no title)"
+                    # Prefer the day the President actually signed; fall back to
+                    # FR publication date so the timeline still shows an action date.
+                    raw_signing = doc.get("signing_date")
+                    raw_pub = doc.get("publication_date")
+                    signing_dt = parse_iso_event_date(raw_signing) or parse_iso_event_date(raw_pub)
+                    publication_dt = parse_iso_event_date(raw_pub)
                     eo = ExecutiveOrder(
                         jurisdiction_id=federal_id,
                         source_id=source_id,
@@ -116,6 +143,8 @@ class FederalRegisterWorker(BaseWorker):
                         federal_register_number=str(doc_num),
                         status="signed",
                         full_text_url=doc.get("html_url") or doc.get("pdf_url"),
+                        signing_date=signing_dt,
+                        publication_date=publication_dt,
                     )
                     session.add(eo)
                     summaries.append(
@@ -139,16 +168,39 @@ class FederalRegisterWorker(BaseWorker):
                         a0 = agencies[0]
                         if isinstance(a0, dict):
                             agency = a0.get("name") or a0.get("raw_name")
+
+                    is_proposed = type_str == "Proposed Rule"
+                    publication_dt = parse_iso_event_date(doc.get("publication_date"))
+                    effective_dt = parse_iso_event_date(doc.get("effective_on"))
+                    # FR comment window: starts at publication, closes at comments_close_on.
+                    # Final rules have no open comment window — leave end null.
+                    comment_start = publication_dt
+                    comment_end = (
+                        parse_iso_event_date(doc.get("comments_close_on"))
+                        if is_proposed
+                        else None
+                    )
+
+                    docket_ids = doc.get("docket_ids")
+                    docket_id = (
+                        str(docket_ids[0])
+                        if isinstance(docket_ids, list) and docket_ids
+                        else None
+                    )
+
                     ra = RegulatoryAction(
                         jurisdiction_id=federal_id,
                         source_id=source_id,
                         agency=agency,
-                        docket_id=doc.get("docket_ids", [None])[0] if isinstance(doc.get("docket_ids"), list) and doc.get("docket_ids") else None,
+                        docket_id=docket_id,
                         action_type=type_str,
                         title=str(title),
                         summary=doc.get("abstract"),
                         source_url=doc.get("html_url"),
-                        status="proposed" if type_str == "Proposed Rule" else "final",
+                        status="proposed" if is_proposed else "final",
+                        comment_start_date=comment_start,
+                        comment_end_date=comment_end,
+                        effective_date=effective_dt,
                     )
                     session.add(ra)
                     summaries.append(

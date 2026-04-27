@@ -43,9 +43,13 @@ export function renderCardList(
       ? `<span class="card__badge" style="background: ${statusColor(data.badge)}30; color: ${statusColor(data.badge)}">${data.badge}</span>`
       : "";
 
+    const linkIcon = data.url
+      ? '<span class="card__ext-link" title="Opens in new tab">↗</span>'
+      : "";
+
     card.innerHTML = `
       <div class="card__header">
-        <div class="card__title">${truncate(data.title, 120)}</div>
+        <div class="card__title">${truncate(data.title, 120)}${linkIcon}</div>
         ${badgeHtml}
       </div>
       ${data.summary ? `<div class="card__summary">${truncate(data.summary, 200)}</div>` : ""}
@@ -55,7 +59,10 @@ export function renderCardList(
     `;
 
     if (data.url) {
-      card.addEventListener("click", () => window.open(data.url!, "_blank"));
+      card.classList.add("card--linked");
+      card.addEventListener("click", () =>
+        window.open(data.url!, "_blank", "noopener,noreferrer"),
+      );
     }
 
     grid.appendChild(card);

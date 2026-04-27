@@ -33,6 +33,7 @@ class RegulatoryAction(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     comment_start_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     comment_end_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    effective_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
         String(50),

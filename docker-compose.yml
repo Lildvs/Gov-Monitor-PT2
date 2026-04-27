@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - "/media/veracrypt1/Cursor/Cursor Projects/Gov Dashboard (US Only)/data/postgres:/var/lib/postgresql/data"
+      - govdash-pgdata:/var/lib/postgresql/data
     networks:
       - govdash-net
     healthcheck:
@@ -22,7 +22,7 @@ services:
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}"]
     env_file: .env
     volumes:
-      - "/media/veracrypt1/Cursor/Cursor Projects/Gov Dashboard (US Only)/data/redis:/data"
+      - govdash-redisdata:/data
     networks:
       - govdash-net
     healthcheck:
@@ -70,6 +70,15 @@ services:
         condition: service_healthy
     networks:
       - govdash-net
+
+# Named volumes are managed by Docker on the host and are portable across
+# machines. To override the on-disk location (e.g. point at an encrypted
+# volume), define the same volume name in a ``docker-compose.override.yml``
+# (gitignored) with a ``driver_opts`` block — keeping host-specific paths
+# out of the public repo.
+volumes:
+  govdash-pgdata:
+  govdash-redisdata:
 
 networks:
   govdash-net:

@@ -5,12 +5,16 @@ from __future__ import annotations
 import hashlib
 import logging
 from datetime import datetime, timezone
+from urllib.parse import urljoin
 
 import feedparser
 import httpx
+from bs4 import BeautifulSoup
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.database import async_session
+from app.dateutils import parse_html_event_date, parse_rss_event_date, parse_us_human_date
 from app.models.congressional_testimony import CongressionalTestimony
 from app.models.organization import Organization, OrganizationFeed
 from app.workers.base import BaseWorker
@@ -20,28 +24,31 @@ logger = logging.getLogger(__name__)
 COMMITTEE_FEEDS: dict[str, str] = {
     "Senate Armed Services Committee": "https://www.armed-services.senate.gov/hearings?format=rss",
     "Senate Intelligence Committee": "https://www.intelligence.senate.gov/hearings?format=rss",
-    "House Armed Services Committee": "https://armedservices.house.gov/hearings?format=rss",
-    "House Intelligence Committee": "https://intelligence.house.gov/calendar/?format=rss",
     "Senate Homeland Security Committee": "https://www.hsgac.senate.gov/hearings?format=rss",
     "Senate Judiciary Committee": "https://www.judiciary.senate.gov/hearings?format=rss",
     "House Judiciary Committee": "https://judiciary.house.gov/calendar/?format=rss",
-    "Senate Appropriations Committee": "https://www.appropriations.senate.gov/hearings?format=rss",
+    "Senate Hearings (All Committees)": "https://www.senate.gov/general/committee_schedules/hearings.xml",
+}
+
+HTML_COMMITTEE_PAGES: dict[str, dict[str, str]] = {
+    "House Armed Services Committee": {
+        "url": "https://armedservices.house.gov/calendar/?EventTypeID=214",
+        "item": "article, .views-row, li.hearing-item, div.card, tr",
+        "title": "h2 a, h3 a, a, td a",
+        "date": "time, .date, span.date, td",
+    },
+    "House Intelligence Committee": {
+        "url": "https://intelligence.house.gov/event-category/hearings/",
+        "item": "article, .views-row, li.event-item, div.card",
+        "title": "h2 a, h3 a, a",
+        "date": "time, .date, span.date",
+    },
 }
 
 
 def _entry_id(feed_url: str, link: str, title: str) -> str:
     raw = f"testimony:{feed_url}|{link}|{title}"
     return hashlib.sha256(raw.encode()).hexdigest()[:40]
-
-
-def _parse_published(entry: dict) -> datetime | None:
-    published = entry.get("published_parsed") or entry.get("updated_parsed")
-    if published:
-        try:
-            return datetime(*published[:6])
-        except (TypeError, ValueError):
-            return None
-    return None
 
 
 class TestimonyWorker(BaseWorker):
@@ -98,18 +105,70 @@ class TestimonyWorker(BaseWorker):
                         if not title:
                             continue
 
+                        # Senate committee feeds embed the hearing date in the title
+                        # (e.g., "Hearing on X -- January 14, 2026"). RSS pubDate
+                        # is when the entry was syndicated, not when the hearing is.
+                        hearing_date = (
+                            parse_us_human_date(title)
+                            or parse_us_human_date(summary)
+                            or parse_rss_event_date(entry)
+                        )
+                        if hearing_date is None:
+                            logger.debug(
+                                "testimony: no date extracted for %s -- %s",
+                                committee_name, title[:80],
+                            )
                         all_records.append({
                             "source_id": _entry_id(feed_url, link, title),
                             "organization_id": org_id,
                             "committee": committee_name,
                             "title": title,
                             "summary": summary or None,
-                            "testimony_date": _parse_published(entry),
+                            "testimony_date": hearing_date,
                             "transcript_url": link or None,
                         })
                 except Exception:
                     logger.exception(
                         "Error polling testimony feed: %s (%s)", committee_name, feed_url
+                    )
+
+            for committee_name, cfg in HTML_COMMITTEE_PAGES.items():
+                try:
+                    resp = await client.get(cfg["url"])
+                    resp.raise_for_status()
+                    soup = BeautifulSoup(resp.text, "lxml")
+                    items = soup.select(cfg["item"])
+                    for item in items[:25]:
+                        title_el = item.select_one(cfg["title"])
+                        if not title_el:
+                            continue
+                        title = title_el.get_text(strip=True)
+                        if not title or len(title) < 10:
+                            continue
+                        link = ""
+                        if title_el.name == "a" and title_el.get("href"):
+                            link = urljoin(cfg["url"], title_el["href"])
+                        elif (a := title_el.find("a", href=True)):
+                            link = urljoin(cfg["url"], a["href"])
+                        date_el = item.select_one(cfg["date"])
+                        testimony_date = None
+                        if date_el:
+                            testimony_date = parse_html_event_date(
+                                date_el.get_text(strip=True),
+                                ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y"),
+                            )
+                        all_records.append({
+                            "source_id": _entry_id(cfg["url"], link, title),
+                            "organization_id": None,
+                            "committee": committee_name,
+                            "title": title,
+                            "summary": None,
+                            "testimony_date": testimony_date,
+                            "transcript_url": link or None,
+                        })
+                except Exception:
+                    logger.exception(
+                        "Error scraping testimony page: %s", committee_name,
                     )
 
         if not all_records:
@@ -126,9 +185,12 @@ class TestimonyWorker(BaseWorker):
             existing_ids = set(existing_result.scalars().all())
 
             created = 0
+            seen_ids: set[str] = set()
             for rec in all_records:
-                if rec["source_id"] in existing_ids:
+                sid = rec["source_id"]
+                if sid in existing_ids or sid in seen_ids:
                     continue
+                seen_ids.add(sid)
 
                 testimony = CongressionalTestimony(
                     organization_id=rec["organization_id"],
@@ -143,7 +205,11 @@ class TestimonyWorker(BaseWorker):
                 created += 1
 
             if created > 0:
-                await session.commit()
-                logger.info("Persisted %d new congressional testimony records", created)
+                try:
+                    await session.commit()
+                    logger.info("Persisted %d new congressional testimony records", created)
+                except IntegrityError:
+                    await session.rollback()
+                    logger.debug("Duplicate testimony records skipped")
 
         return all_records

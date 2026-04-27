@@ -80,6 +80,8 @@ export interface ExecutiveOrder {
   federal_register_number: string | null;
   status: string;
   full_text_url: string | null;
+  governor_label: string | null;
+  jurisdiction_abbreviation: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -98,6 +100,7 @@ export interface RegulatoryAction {
   comment_end_date: string | null;
   source_url: string | null;
   status: string;
+  jurisdiction_abbreviation: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -141,9 +144,9 @@ export interface GuidanceDocument {
   title: string;
   summary: string | null;
   agency: string | null;
-  document_type: string | null;
-  published_date: string | null;
-  url: string | null;
+  category: string | null;
+  effective_date: string | null;
+  source_url: string | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -153,15 +156,64 @@ export interface JudicialDecision {
   id: number;
   jurisdiction_id: number;
   source_id: string;
-  case_name: string;
-  docket_number: string | null;
-  court: string | null;
-  decision_date: string | null;
+  court: string;
+  case_number: string | null;
+  title: string;
   summary: string | null;
+  decision_date: string | null;
+  opinion_type: string | null;
   opinion_url: string | null;
-  status: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface OpinionDetail {
+  opinion_id: number | null;
+  type: string | null;
+  author: string | null;
+  text: string | null;
+  download_url: string | null;
+  page_count: number | null;
+  per_curiam: boolean | null;
+  opinions_cited_count: number | null;
+}
+
+export interface JudicialSourceDetail {
+  case_name: string | null;
+  case_name_full: string | null;
+  docket_number: string | null;
+  court_name: string | null;
+  court_id: string | null;
+  date_filed: string | null;
+  date_terminated: string | null;
+  date_last_filing: string | null;
+
+  cause: string | null;
+  nature_of_suit: string | null;
+  jurisdiction_type: string | null;
+  jury_demand: string | null;
+
+  disposition: string | null;
+  procedural_history: string | null;
+  posture: string | null;
+  syllabus: string | null;
+  headnotes: string | null;
+
+  judges: string | null;
+  assigned_to: string | null;
+  referred_to: string | null;
+
+  precedential_status: string | null;
+  citation_count: number | null;
+  citations: string[] | null;
+  cross_reference: string | null;
+
+  attorneys: string | null;
+
+  opinions: OpinionDetail[] | null;
+
+  opinion_page_url: string | null;
+  pacer_case_id: string | null;
 }
 
 export interface Interview {
@@ -169,13 +221,14 @@ export interface Interview {
   jurisdiction_id: number | null;
   organization_id: number | null;
   official_id: number | null;
-  source_id: string;
+  source_id: string | null;
   title: string;
   source: string | null;
-  published_date: string | null;
   summary: string | null;
+  interview_date: string | null;
   transcript_url: string | null;
   video_url: string | null;
+  topics: string | null;
   created_at: string;
   updated_at: string;
 }

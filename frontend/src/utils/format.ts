@@ -8,6 +8,47 @@ export function formatDate(iso: string | null | undefined): string {
   });
 }
 
+export interface EventDate {
+  text: string;
+  isFallback: boolean;
+  tooltip: string;
+}
+
+const FALLBACK_TOOLTIP =
+  "Approximate — source did not expose a real action date, so the date below is when this dashboard first scraped the record.";
+
+export function resolveEventDate(
+  actual: string | null | undefined,
+  fallback: string | null | undefined,
+): EventDate {
+  if (actual) {
+    return {
+      text: formatDate(actual),
+      isFallback: false,
+      tooltip: "Date as reported by the source.",
+    };
+  }
+  if (!fallback) {
+    return { text: "—", isFallback: false, tooltip: "" };
+  }
+  return {
+    text: `\u2248 ${formatDate(fallback)}`,
+    isFallback: true,
+    tooltip: FALLBACK_TOOLTIP,
+  };
+}
+
+export function applyEventDate(
+  el: HTMLElement,
+  actual: string | null | undefined,
+  fallback: string | null | undefined,
+): void {
+  const ev = resolveEventDate(actual, fallback);
+  el.textContent = ev.text;
+  if (ev.tooltip) el.title = ev.tooltip;
+  el.classList.toggle("timeline__date--fallback", ev.isFallback);
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);

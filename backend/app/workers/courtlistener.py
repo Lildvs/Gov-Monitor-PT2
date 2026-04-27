@@ -22,6 +22,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import async_session
+from app.dateutils import parse_iso_event_date
 from app.models.interview import Interview
 from app.models.judicial_decision import JudicialDecision
 from app.models.jurisdiction import Jurisdiction
@@ -32,7 +33,7 @@ from app.workers.base import BaseWorker
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://www.courtlistener.com/api/rest/v4/"
-PAGE_SIZE = 20
+PAGE_SIZE = 100
 INTER_GROUP_DELAY = 1.0
 
 
@@ -162,9 +163,17 @@ class CourtListenerWorker(BaseWorker):
                         or cluster.get("case_name_short")
                         or "(unnamed)"
                     )
-                    court_ref = cluster.get("court", "")
+                    court_ref = _normalize_url_ref(cluster.get("court"))
                     court_name = _resolve_court(court_ref, court_map)
-                    date_filed = _parse_naive_dt(cluster.get("date_filed"))
+                    # CourtListener clusters expose date_filed (when the opinion
+                    # was filed with the clerk) and, when known, date_decided
+                    # (when the court actually rendered judgment). Prefer the
+                    # latter; in many courts they're the same day, but in some
+                    # the gap is significant.
+                    date_filed = (
+                        _parse_naive_dt(cluster.get("date_decided"))
+                        or _parse_naive_dt(cluster.get("date_filed"))
+                    )
 
                     jd = JudicialDecision(
                         jurisdiction_id=federal_id,
@@ -250,7 +259,7 @@ class CourtListenerWorker(BaseWorker):
                         jurisdiction_id=federal_id,
                         source_id=source_id,
                         court=_resolve_court(
-                            opinion.get("court", ""), court_map
+                            _normalize_url_ref(opinion.get("court")), court_map
                         ),
                         case_number=None,
                         title=title,
@@ -312,7 +321,7 @@ class CourtListenerWorker(BaseWorker):
                         or "(unnamed docket)"
                     )
                     court_name = _resolve_court(
-                        docket.get("court", ""), court_map
+                        _normalize_url_ref(docket.get("court")), court_map
                     )
                     docket_number = (
                         docket.get("docket_number")
@@ -322,9 +331,19 @@ class CourtListenerWorker(BaseWorker):
                         _parse_naive_dt(docket.get("date_filed"))
                         or _parse_naive_dt(docket.get("date_created"))
                     )
-                    docket_url = (
-                        f"https://www.courtlistener.com/docket/{docket_id}/"
-                    )
+                    clusters = docket.get("clusters", [])
+                    if clusters and isinstance(clusters, list):
+                        cluster_id = _id_from_url(str(clusters[0]))
+                        opinion_page = (
+                            f"https://www.courtlistener.com/opinion/{cluster_id}/"
+                            if cluster_id
+                            else None
+                        )
+                    else:
+                        opinion_page = None
+
+                    docket_api_url = f"{API_BASE}dockets/{docket_id}/"
+                    best_url = opinion_page or docket_api_url
 
                     jd = JudicialDecision(
                         jurisdiction_id=federal_id,
@@ -337,7 +356,7 @@ class CourtListenerWorker(BaseWorker):
                         ),
                         decision_date=date_filed,
                         opinion_type="docket",
-                        opinion_url=docket_url,
+                        opinion_url=_truncate(best_url, 500),
                     )
                     session.add(jd)
                     summaries.append({"source_id": source_id, "status": "inserted"})
@@ -459,7 +478,7 @@ class CourtListenerWorker(BaseWorker):
 
             person_positions: dict[str, dict] = {}
             for pos in positions:
-                person_url = pos.get("person", "")
+                person_url = _normalize_url_ref(pos.get("person"))
                 if person_url and person_url not in person_positions:
                     person_positions[person_url] = pos
 
@@ -487,7 +506,7 @@ class CourtListenerWorker(BaseWorker):
 
                     party = _extract_party(person)
 
-                    court_slug = _id_from_url(position.get("court", ""))
+                    court_slug = _id_from_url(_normalize_url_ref(position.get("court")))
 
                     official = Official(
                         jurisdiction_id=federal_id,
@@ -546,7 +565,7 @@ class CourtListenerWorker(BaseWorker):
                         continue
 
                     year = disclosure.get("year")
-                    person_id = _id_from_url(disclosure.get("person", ""))
+                    person_id = _id_from_url(_normalize_url_ref(disclosure.get("person")))
 
                     title_text = f"Financial Disclosure {year or ''}"
                     if person_id:
@@ -627,6 +646,21 @@ async def _commit_if_needed(
         await session.commit()
 
 
+def _normalize_url_ref(ref: str | dict | None) -> str:
+    """Convert a CourtListener API resource reference to a string URL.
+
+    The API sometimes returns nested dicts instead of URL strings for
+    fields like ``person`` and ``court``.
+    """
+    if ref is None:
+        return ""
+    if isinstance(ref, str):
+        return ref
+    if isinstance(ref, dict):
+        return ref.get("resource_uri") or ref.get("url") or str(ref.get("id", ""))
+    return str(ref)
+
+
 def _resolve_court(court_ref: str, court_map: dict[str, str]) -> str:
     if not court_ref:
         return "Unknown Court"
@@ -645,14 +679,12 @@ def _id_from_url(url: str) -> str | None:
 
 
 def _parse_naive_dt(val: str | None) -> datetime | None:
-    """Parse ISO-8601 and strip tzinfo so every stored datetime is naive UTC."""
-    if not val:
-        return None
-    try:
-        dt = datetime.fromisoformat(val)
-        return dt.replace(tzinfo=None)
-    except (ValueError, AttributeError, TypeError):
-        return None
+    """Thin wrapper around the shared parser to preserve existing call sites.
+
+    Date-only inputs (``YYYY-MM-DD``) become noon UTC so US/Eastern formatting
+    cannot roll back one calendar day.
+    """
+    return parse_iso_event_date(val)
 
 
 def _truncate(text: str | None, max_len: int = 2000) -> str | None:

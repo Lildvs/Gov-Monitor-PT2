@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import async_session
+from app.dateutils import parse_html_event_date
 from app.models.contract_award import ContractAward
 from app.models.jurisdiction import Jurisdiction
 from app.models.organization import Organization
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 SAM_OPPORTUNITIES_URL = "https://api.sam.gov/opportunities/v2/search"
 SAM_ENTITY_MGMT_URL = "https://api.sam.gov/entity-information/v3/entities"
-SAM_EXCLUSIONS_URL = "https://api.sam.gov/entity-information/v2/exclusions"
+SAM_EXCLUSIONS_URL = "https://api.sam.gov/entity-information/v4/exclusions"
 SAM_FED_HIERARCHY_URL = "https://api.sam.gov/prod/federalorganizations/v1/orgs"
 
 
@@ -32,7 +33,50 @@ class SamContractsWorker(BaseWorker):
         return "sam_contracts"
 
     async def get_schedule(self) -> str:
-        return "interval_minutes=120"
+        return "interval_minutes=360"
+
+    async def _sam_request(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        params: dict,
+        label: str,
+        max_retries: int = 3,
+    ) -> dict | None:
+        for attempt in range(max_retries):
+            try:
+                resp = await client.get(url, params=params)
+                if resp.status_code == 429:
+                    wait = 2 ** (attempt + 2)
+                    logger.warning(
+                        "SAM.gov %s rate limited (429). Retry %d/%d in %ds",
+                        label, attempt + 1, max_retries, wait,
+                    )
+                    await asyncio.sleep(wait)
+                    continue
+                resp.raise_for_status()
+                ct = resp.headers.get("content-type", "")
+                if "json" not in ct:
+                    logger.error("SAM.gov %s returned non-JSON content-type: %s", label, ct)
+                    return None
+                return resp.json()
+            except httpx.HTTPStatusError as exc:
+                safe_url = str(exc.request.url).split("?")[0]
+                logger.error(
+                    "SAM.gov %s HTTP %s (attempt %d) — %s",
+                    label, exc.response.status_code, attempt + 1, safe_url,
+                )
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(2 ** (attempt + 1))
+            except httpx.RequestError as exc:
+                safe_url = str(exc.request.url).split("?")[0] if exc.request else url
+                logger.error(
+                    "SAM.gov %s connection error (attempt %d) — %s: %s",
+                    label, attempt + 1, safe_url, type(exc).__name__,
+                )
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(2 ** (attempt + 1))
+        return None
 
     async def poll(self) -> list[dict]:
         api_key = settings.sam_gov_api_key
@@ -46,17 +90,17 @@ class SamContractsWorker(BaseWorker):
             opp_results = await self._poll_opportunities(client, api_key)
             results.extend(opp_results)
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(2.0)
 
             entity_results = await self._poll_entity_management(client, api_key)
             results.extend(entity_results)
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(2.0)
 
             exclusion_results = await self._poll_exclusions(client, api_key)
             results.extend(exclusion_results)
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(2.0)
 
             hierarchy_results = await self._poll_federal_hierarchy(client, api_key)
             results.extend(hierarchy_results)
@@ -81,12 +125,8 @@ class SamContractsWorker(BaseWorker):
             "ptype": "a",
         }
 
-        try:
-            response = await client.get(SAM_OPPORTUNITIES_URL, params=params)
-            response.raise_for_status()
-            payload = response.json()
-        except (httpx.HTTPStatusError, httpx.RequestError):
-            logger.exception("SAM.gov Opportunities API error")
+        payload = await self._sam_request(client, SAM_OPPORTUNITIES_URL, params, "Opportunities")
+        if payload is None:
             return []
 
         opportunities = payload.get("opportunitiesData", [])
@@ -113,17 +153,47 @@ class SamContractsWorker(BaseWorker):
 
                 title = opp.get("title", "(untitled)")
                 description = opp.get("description")
-                vendor = opp.get("awardee")
 
-                award_data = opp.get("award")
-                amount_str = (
-                    award_data.get("amount")
-                    if isinstance(award_data, dict)
-                    else None
+                award_data = opp.get("award") if isinstance(opp.get("award"), dict) else {}
+                awardee_data = (
+                    award_data.get("awardee")
+                    if isinstance(award_data.get("awardee"), dict)
+                    else {}
                 )
+                vendor = (
+                    awardee_data.get("name")
+                    or opp.get("awardee")  # legacy fallback
+                )
+
+                amount_str = award_data.get("amount") if award_data else None
                 amount_cents = _parse_amount(amount_str) if amount_str else None
 
-                award_date = _parse_date(opp.get("postedDate"))
+                # Truthful date semantics:
+                # - `postedDate` (top-level) = when SAM listed the notice (solicitation post)
+                # - `award.date` (canonical, GSA OpenAPI spec) or `award.awardDate`
+                #   (undocumented alias seen in production responses) = when contract was awarded
+                # SAM v2 search returns BOTH for award notices; we keep them in distinct columns.
+                raw_award_date = (
+                    award_data.get("date")
+                    or award_data.get("awardDate")
+                )
+                award_date = _parse_date(raw_award_date)
+
+                raw_posted_date = (
+                    opp.get("postedDate")
+                    or opp.get("posted_date")  # snake_case fallback
+                )
+                posted_date = _parse_date(raw_posted_date)
+
+                # Diagnostic: log when a freshly-inserted award is missing posted_date
+                # so we can confirm whether SAM actually omitted it or our parser failed.
+                if posted_date is None:
+                    logger.warning(
+                        "SAM opportunity %s missing postedDate; raw=%r top-level keys=%s",
+                        notice_id,
+                        raw_posted_date,
+                        sorted(opp.keys()),
+                    )
                 piid = opp.get("solicitationNumber")
                 source_url = (
                     opp.get("uiLink")
@@ -142,6 +212,7 @@ class SamContractsWorker(BaseWorker):
                     vendor=vendor,
                     amount_cents=amount_cents,
                     award_date=award_date,
+                    posted_date=posted_date,
                     piid=piid,
                     source_url=source_url,
                 )
@@ -173,12 +244,8 @@ class SamContractsWorker(BaseWorker):
             "size": "25",
         }
 
-        try:
-            response = await client.get(SAM_ENTITY_MGMT_URL, params=params)
-            response.raise_for_status()
-            payload = response.json()
-        except (httpx.HTTPStatusError, httpx.RequestError):
-            logger.exception("SAM.gov Entity Management API error")
+        payload = await self._sam_request(client, SAM_ENTITY_MGMT_URL, params, "Entity Management")
+        if payload is None:
             return []
 
         entities = payload.get("entityData", [])
@@ -271,12 +338,8 @@ class SamContractsWorker(BaseWorker):
             "offset": "0",
         }
 
-        try:
-            response = await client.get(SAM_EXCLUSIONS_URL, params=params)
-            response.raise_for_status()
-            payload = response.json()
-        except (httpx.HTTPStatusError, httpx.RequestError):
-            logger.exception("SAM.gov Exclusions API error")
+        payload = await self._sam_request(client, SAM_EXCLUSIONS_URL, params, "Exclusions")
+        if payload is None:
             return []
 
         exclusions = (
@@ -369,12 +432,8 @@ class SamContractsWorker(BaseWorker):
             "offset": "0",
         }
 
-        try:
-            response = await client.get(SAM_FED_HIERARCHY_URL, params=params)
-            response.raise_for_status()
-            payload = response.json()
-        except (httpx.HTTPStatusError, httpx.RequestError):
-            logger.exception("SAM.gov Federal Hierarchy API error")
+        payload = await self._sam_request(client, SAM_FED_HIERARCHY_URL, params, "Federal Hierarchy")
+        if payload is None:
             return []
 
         org_list = payload.get("orgList", [])
@@ -495,14 +554,13 @@ def _thirty_days_ago() -> str:
 
 
 def _parse_date(val: str | None) -> datetime | None:
+    """SAM.gov mixes MM/DD/YYYY (postedDate) with ISO (registrationDate)."""
     if not val:
         return None
-    for fmt in ("%m/%d/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(val, fmt)
-        except ValueError:
-            continue
-    return None
+    return parse_html_event_date(
+        val,
+        ("%m/%d/%Y", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"),
+    )
 
 
 def _parse_amount(val: str | int | float | None) -> int | None:

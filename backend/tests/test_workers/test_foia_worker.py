@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from app.workers.foia_worker import FoiaWorker, _entry_id, _parse_published, FOIA_FEEDS
+from app.dateutils import parse_rss_event_date
+from app.workers.foia_worker import FoiaWorker, _entry_id, FOIA_FEEDS
 from app.workers.base import BaseWorker
 
 
@@ -34,20 +35,22 @@ class TestEntryId:
 
 
 class TestParsePublished:
+    """Now exercises the shared ``parse_rss_event_date`` helper."""
+
     def test_with_published_parsed(self):
         entry = {"published_parsed": (2026, 3, 15, 12, 0, 0, 0, 0, 0)}
-        result = _parse_published(entry)
+        result = parse_rss_event_date(entry)
         assert result is not None
         assert result.year == 2026
         assert result.month == 3
 
     def test_with_none(self):
         entry = {}
-        assert _parse_published(entry) is None
+        assert parse_rss_event_date(entry) is None
 
     def test_with_updated_parsed(self):
         entry = {"updated_parsed": (2025, 1, 1, 0, 0, 0, 0, 0, 0)}
-        result = _parse_published(entry)
+        result = parse_rss_event_date(entry)
         assert result is not None
         assert result.year == 2025
 

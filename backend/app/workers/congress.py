@@ -10,7 +10,8 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import async_session
-from app.models.bill import Bill
+from app.dateutils import parse_iso_event_date
+from app.models.bill import Bill, BillAction
 from app.models.congressional_testimony import CongressionalTestimony
 from app.models.executive_order import ExecutiveOrder
 from app.models.jurisdiction import Jurisdiction
@@ -18,6 +19,12 @@ from app.models.official import Official
 from app.models.organization import Organization
 from app.models.personnel_action import PersonnelAction
 from app.models.press_event import PressEvent
+from app.services.bill_status import (
+    _load_normalization_index,
+    classify_action,
+    derive_bill_status,
+    set_bill_status,
+)
 from app.workers.base import BaseWorker
 
 logger = logging.getLogger(__name__)
@@ -25,20 +32,20 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://api.congress.gov/v3"
 PAGE_LIMIT = 20
 RATE_LIMIT_SLEEP = 0.5
+# Per-poll budget for detail/actions fetches. The bills LIST endpoint omits
+# ``introducedDate`` and full action history; we top up only the most recent
+# N inserts each poll so we don't blow the 5,000-call/hour Congress.gov quota.
+MAX_BILL_DETAIL_PER_POLL = 10
 
 
 def _parse_dt(value: str | None) -> datetime | None:
-    """Return a timezone-naive datetime, or None on failure."""
-    if not value:
-        return None
-    cleaned = value.replace("Z", "")
-    try:
-        dt = datetime.fromisoformat(cleaned)
-        if dt.tzinfo is not None:
-            dt = dt.replace(tzinfo=None)
-        return dt
-    except ValueError:
-        return None
+    """Return a timezone-naive UTC datetime, or None on failure.
+
+    Thin wrapper around the shared ``parse_iso_event_date`` so all
+    Congress.gov ISO timestamps share normalization semantics with the rest
+    of the collectors (date-only -> noon UTC, aware -> naive UTC).
+    """
+    return parse_iso_event_date(value)
 
 
 def _current_congress() -> int:
@@ -64,6 +71,7 @@ class CongressWorker(BaseWorker):
     def _base_params(self, **extra: Any) -> dict[str, Any]:
         params: dict[str, Any] = {
             "api_key": settings.congress_api_key,
+            "format": "json",
             "limit": PAGE_LIMIT,
         }
         params.update(extra)
@@ -73,15 +81,54 @@ class CongressWorker(BaseWorker):
         self,
         client: httpx.AsyncClient,
         path: str,
+        max_retries: int = 3,
         **extra_params: Any,
     ) -> dict[str, Any]:
-        resp = await client.get(
-            f"{BASE_URL}{path}",
-            params=self._base_params(**extra_params),
-        )
-        resp.raise_for_status()
-        await asyncio.sleep(RATE_LIMIT_SLEEP)
-        return resp.json()
+        url = f"{BASE_URL}{path}"
+        for attempt in range(max_retries):
+            try:
+                resp = await client.get(
+                    url,
+                    params=self._base_params(**extra_params),
+                )
+                if resp.status_code == 429:
+                    wait = 2 ** (attempt + 2)
+                    logger.warning(
+                        "Congress API rate limited on %s. Retry %d/%d in %ds",
+                        path, attempt + 1, max_retries, wait,
+                    )
+                    await asyncio.sleep(wait)
+                    continue
+                resp.raise_for_status()
+                ct = resp.headers.get("content-type", "")
+                if "json" not in ct and "javascript" not in ct:
+                    logger.error(
+                        "Congress API returned non-JSON for %s (content-type: %s)",
+                        path, ct,
+                    )
+                    return {}
+                try:
+                    data = resp.json()
+                except Exception:
+                    logger.exception("Congress API JSON decode error for %s", path)
+                    return {}
+                await asyncio.sleep(RATE_LIMIT_SLEEP)
+                return data
+            except httpx.HTTPStatusError as exc:
+                logger.error(
+                    "Congress API HTTP %s on %s (attempt %d/%d)",
+                    exc.response.status_code, path, attempt + 1, max_retries,
+                )
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(2 ** (attempt + 1))
+            except httpx.RequestError as exc:
+                logger.error(
+                    "Congress API connection error on %s (attempt %d/%d): %s",
+                    path, attempt + 1, max_retries, type(exc).__name__,
+                )
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(2 ** (attempt + 1))
+        return {}
 
     async def _federal_id(self, session: Any) -> int | None:
         row = await session.execute(
@@ -155,6 +202,8 @@ class CongressWorker(BaseWorker):
                 logger.error('Jurisdiction "US" not found')
                 return []
 
+            norm_index = await _load_normalization_index(session)
+
             for raw in bills_raw:
                 if not isinstance(raw, dict):
                     continue
@@ -182,10 +231,26 @@ class CongressWorker(BaseWorker):
 
                 title = raw.get("title") or raw.get("titleText") or "(no title)"
                 update_raw = raw.get("updateDate") or raw.get("update_date")
-                last_action = (
+                last_action_obj = raw.get("latestAction")
+                latest_action_date: datetime | None = None
+                latest_action_text: str | None = None
+                if isinstance(last_action_obj, dict):
+                    latest_action_date = _parse_dt(last_action_obj.get("actionDate"))
+                    latest_action_text = last_action_obj.get("text")
+
+                last_action = latest_action_date or (
                     _parse_dt(update_raw) if isinstance(update_raw, str) else None
                 )
-                introduced = _parse_dt(raw.get("introducedDate"))
+                # The bills LIST response usually omits ``introducedDate`` (it
+                # only appears on the per-bill detail endpoint). Fall back to
+                # ``latestAction.actionDate`` so cards always render a date;
+                # the detail-fetch top-up below will correct the value for new
+                # rows when the budget allows.
+                introduced = (
+                    _parse_dt(raw.get("introducedDate"))
+                    or _parse_dt(raw.get("introduced_date"))
+                    or latest_action_date
+                )
                 origin = raw.get("originChamber") or raw.get("originChamberCode")
 
                 bill = Bill(
@@ -202,10 +267,153 @@ class CongressWorker(BaseWorker):
                 )
                 session.add(bill)
                 await session.flush()
+
+                # Persist the latest-action snapshot as a real BillAction so
+                # ``bill_actions.action_type`` is no longer 100% NULL on the
+                # federal slice. The full history needs the per-bill detail
+                # fetch (capped below).
+                ingested: list[BillAction] = []
+                if latest_action_text:
+                    classified = await classify_action(
+                        latest_action_text,
+                        source="congress_gov",
+                        session=session,
+                        index=norm_index,
+                    )
+                    ba = BillAction(
+                        bill_id=bill.id,
+                        action_date=latest_action_date,
+                        action_type=classified,
+                        description=latest_action_text[:2000],
+                    )
+                    session.add(ba)
+                    ingested.append(ba)
+                    derived = await derive_bill_status(
+                        bill,
+                        ingested,
+                        session=session,
+                        source="congress_gov",
+                        index=norm_index,
+                    )
+                    set_bill_status(bill, derived or "introduced", when=last_action)
+                else:
+                    set_bill_status(bill, "introduced", when=last_action)
+
                 results.append({"source_id": source_id, "status": "inserted"})
 
             await session.commit()
+
+        await self._enrich_bill_details(client, results, norm_index)
         return results
+
+    async def _enrich_bill_details(
+        self,
+        client: httpx.AsyncClient,
+        recent_results: list[dict],
+        norm_index: dict,
+    ) -> None:
+        """Top up the ``MAX_BILL_DETAIL_PER_POLL`` newest inserts with
+        ``introducedDate`` and the full ``actions`` list.
+
+        The bills LIST endpoint is intentionally cheap — it omits the fields
+        that drive lifecycle classification. We pull the per-bill detail and
+        actions endpoints for the most recent inserts so the kanban shows
+        accurate columns within one poll cycle.
+        """
+        new_inserts = [r for r in recent_results if r.get("status") == "inserted"]
+        if not new_inserts:
+            return
+        budget = new_inserts[:MAX_BILL_DETAIL_PER_POLL]
+
+        async with async_session() as session:
+            for entry in budget:
+                source_id = entry.get("source_id")
+                if not source_id or not source_id.startswith("congress:"):
+                    continue
+                try:
+                    _, payload_id = source_id.split(":", 1)
+                    parts = payload_id.split("-")
+                    if len(parts) != 3:
+                        continue
+                    congress, btype, number = parts
+                    btype = btype.lower()
+                except ValueError:
+                    continue
+
+                bill_row = (await session.execute(
+                    select(Bill).where(Bill.source_id == source_id),
+                )).scalar_one_or_none()
+                if bill_row is None:
+                    continue
+
+                detail_path = f"/bill/{congress}/{btype}/{number}"
+                detail = await self._api_get(client, detail_path)
+                bill_detail = detail.get("bill") if isinstance(detail, dict) else None
+                if isinstance(bill_detail, dict):
+                    introduced = _parse_dt(bill_detail.get("introducedDate"))
+                    if introduced and bill_row.introduced_date != introduced:
+                        bill_row.introduced_date = introduced
+
+                actions_path = f"/bill/{congress}/{btype}/{number}/actions"
+                actions_payload = await self._api_get(client, actions_path)
+                actions_list = (
+                    actions_payload.get("actions")
+                    if isinstance(actions_payload, dict)
+                    else None
+                )
+                if not isinstance(actions_list, list):
+                    continue
+
+                ingested: list[BillAction] = []
+                for action in actions_list:
+                    if not isinstance(action, dict):
+                        continue
+                    a_text = action.get("text") or ""
+                    a_date = _parse_dt(action.get("actionDate"))
+                    if not a_text:
+                        continue
+                    existing = (await session.execute(
+                        select(BillAction).where(
+                            BillAction.bill_id == bill_row.id,
+                            BillAction.description == a_text[:2000],
+                            BillAction.action_date == a_date,
+                        ),
+                    )).scalar_one_or_none()
+                    classified = await classify_action(
+                        a_text,
+                        source="congress_gov",
+                        session=session,
+                        index=norm_index,
+                    )
+                    if existing is None:
+                        ba = BillAction(
+                            bill_id=bill_row.id,
+                            action_date=a_date,
+                            action_type=classified,
+                            description=a_text[:2000],
+                        )
+                        session.add(ba)
+                        ingested.append(ba)
+                    else:
+                        if classified and not existing.action_type:
+                            existing.action_type = classified
+                        ingested.append(existing)
+
+                if ingested:
+                    derived = await derive_bill_status(
+                        bill_row,
+                        ingested,
+                        session=session,
+                        source="congress_gov",
+                        index=norm_index,
+                    )
+                    set_bill_status(
+                        bill_row,
+                        derived or bill_row.status,
+                        when=bill_row.last_action_date,
+                    )
+
+            await session.commit()
 
     # ── 2. Amendments (enrich existing bills) ──────────────────────────
 

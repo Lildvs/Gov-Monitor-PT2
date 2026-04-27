@@ -6,10 +6,12 @@ from app.models.cross_reference import CrossReference
 from app.models.data_source import DataSourceStatus
 from app.models.executive_order import ExecutiveOrder
 from app.models.foia_release import FoiaRelease
+from app.models.governor_override import GovernorOverride
 from app.models.guidance_document import GuidanceDocument
 from app.models.interview import Interview
 from app.models.judicial_decision import JudicialDecision
 from app.models.jurisdiction import Jurisdiction
+from app.models.legislative_session import LegislativeSession
 from app.models.military_directive import MilitaryDirective
 from app.models.official import Official
 from app.models.organization import Organization, OrganizationFeed
@@ -28,10 +30,12 @@ __all__ = [
     "DataSourceStatus",
     "ExecutiveOrder",
     "FoiaRelease",
+    "GovernorOverride",
     "GuidanceDocument",
     "Interview",
     "JudicialDecision",
     "Jurisdiction",
+    "LegislativeSession",
     "MilitaryDirective",
     "Official",
     "Organization",

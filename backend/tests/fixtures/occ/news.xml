@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>OCC News</title>
+    <link>https://occ.gov/news-issuances/news-releases/index.html</link>
+    <description>News releases</description>
+    <item>
+      <title>OCC Issues Cease and Desist Order Against National Bank</title>
+      <link>https://occ.gov/news-issuances/news-releases/2026/nr-occ-2026-42.html</link>
+      <description>Enforcement action.</description>
+      <pubDate>Tue, 15 Apr 2026 12:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

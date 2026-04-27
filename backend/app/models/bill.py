@@ -42,6 +42,9 @@ class Bill(Base):
     )
     introduced_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_action_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Updated by workers (and the bill_status service) only when ``status``
+    # actually moves; the 6-month retention/archive clock counts from here.
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     chamber: Mapped[str | None] = mapped_column(String(50), nullable=True)
     session: Mapped[str | None] = mapped_column(String(100), nullable=True)
     subjects: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -62,6 +65,7 @@ class Bill(Base):
     __table_args__ = (
         Index("ix_bills_jurisdiction_id", "jurisdiction_id"),
         Index("ix_bills_status", "status"),
+        Index("ix_bills_status_changed_at", "status_changed_at"),
     )
 
     jurisdiction: Mapped[Jurisdiction] = relationship("Jurisdiction", back_populates="bills")

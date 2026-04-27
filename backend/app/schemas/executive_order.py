@@ -17,6 +17,8 @@ class ExecutiveOrderResponse(BaseModel):
     federal_register_number: str | None
     status: str
     full_text_url: str | None
+    governor_label: str | None = None
+    jurisdiction_abbreviation: str | None = None
     created_at: datetime
     updated_at: datetime
 

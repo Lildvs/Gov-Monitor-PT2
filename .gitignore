@@ -1,22 +1,79 @@
+# --- Secrets / environment ---
 .env
 .env.local
 .env.*.local
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+
+# --- Python ---
 *.pyc
 __pycache__/
+*.egg-info/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+.tox/
+.nox/
+venv/
+.venv/
+**/.venv/
+**/venv/
+
+# --- Node / Vite ---
 node_modules/
 dist/
 .vite/
-*.egg-info/
-*.log
-.DS_Store
+.parcel-cache/
+
+# --- Databases / data dumps / state ---
 data/
-.pytest_cache/
-htmlcov/
-.coverage
 *.db
-venv/
-.mypy_cache/
+*.sqlite
 *.sqlite3
-*.pem
-*.key
-secrets/
+*.dump
+*.sql.gz
+*.bak
+*.csv.bak
+
+# --- IDE / editor / OS junk ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# --- AI agent / planning artifacts (never committed) ---
+/.planning/
+.cursor/
+.claude/
+docs/phase-*-spec.md
+docs/*-plan.md
+docs/phase-*-feeds-spec.md
+*.plan.md
+**/*.plan.md
+AGENTS.md
+CLAUDE.md
+
+# --- Logs / runtime artifacts ---
+*.log
+*.pid
+*.heap
+*.profraw
+xvfb-*.log
+
+# --- Legacy bind-mount data after migration rename ---
+/data.legacy/
+/data.legacy-*/
+
+# --- Local deployment overrides (per-host, do not share) ---
+govdashboard.service.local
+docker-compose.override.yml

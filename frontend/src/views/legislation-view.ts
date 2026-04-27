@@ -1,50 +1,75 @@
-import { fetchBills, fetchOrganizations, fetchJurisdictions } from "../api/endpoints.js";
-import { renderOrgFilter } from "../components/org-filter.js";
-import { formatDate, truncate } from "../utils/format.js";
-import type { Bill, Jurisdiction, Organization } from "../types/api.js";
+import { fetchBills, fetchJurisdictions } from "../api/endpoints.js";
+import { applyEventDate, truncate } from "../utils/format.js";
+import type { Bill, Jurisdiction } from "../types/api.js";
 
-const STAGES = ["Introduced", "In Committee", "Passed Chamber", "Passed Both", "Enacted/Signed", "Vetoed/Dead"];
+const STALE_INTRODUCED_DAYS = 90;
+const STALE_INTRODUCED_MS = STALE_INTRODUCED_DAYS * 24 * 60 * 60 * 1000;
 
-function classifyBill(bill: Bill): string {
-  const s = bill.status.toLowerCase();
-  if (s.includes("enacted") || s.includes("signed")) return "Enacted/Signed";
-  if (s.includes("vetoed") || s.includes("dead") || s.includes("failed")) return "Vetoed/Dead";
-  if (s.includes("passed both") || s.includes("conference")) return "Passed Both";
-  if (s.includes("passed")) return "Passed Chamber";
-  if (s.includes("committee") || s.includes("referred")) return "In Committee";
-  return "Introduced";
+function isStaleIntroduced(bill: Bill): boolean {
+  if (bill.status !== "introduced") return false;
+  if (!bill.last_action_date) return false;
+  const last = new Date(bill.last_action_date).getTime();
+  if (Number.isNaN(last)) return false;
+  return Date.now() - last > STALE_INTRODUCED_MS;
+}
+
+const STAGE_CONFIG: { label: string; dbStatuses: string[] }[] = [
+  { label: "Introduced",    dbStatuses: ["introduced", "n/a"] },
+  { label: "In Committee",  dbStatuses: ["in_committee"] },
+  { label: "Passed Chamber", dbStatuses: ["engrossed"] },
+  { label: "Passed Both",   dbStatuses: ["enrolled"] },
+  { label: "Enacted/Signed", dbStatuses: ["passed"] },
+  { label: "Vetoed/Dead",   dbStatuses: ["vetoed", "failed"] },
+];
+
+const BILLS_PER_COLUMN = 50;
+
+function billUrl(bill: Bill): string | null {
+  if (bill.full_text_url) return bill.full_text_url;
+
+  const num = encodeURIComponent(bill.bill_number.replace(/ /g, "+"));
+  if (bill.source_id.startsWith("legiscan:")) {
+    return `https://legiscan.com/search?keyword=${num}`;
+  }
+  if (bill.source_id.startsWith("openstates:")) {
+    return `https://legiscan.com/search?keyword=${num}`;
+  }
+  if (bill.source_id.startsWith("congress:")) {
+    return `https://www.congress.gov/search?q=${num}`;
+  }
+  return null;
 }
 
 export async function renderLegislationView(container: HTMLElement): Promise<void> {
   container.innerHTML = '<div class="loading">Loading legislation...</div>';
 
   let selectedJurisdiction: number | null = null;
-  let selectedOrg: number | null = null;
-  let orgs: Organization[] = [];
   let jurisdictions: Jurisdiction[] = [];
 
   try {
-    [orgs, jurisdictions] = await Promise.all([
-      fetchOrganizations({ limit: 200 }),
-      fetchJurisdictions(),
-    ]);
+    jurisdictions = await fetchJurisdictions();
   } catch {
-    /* use empty arrays */
+    /* use empty array */
   }
 
   async function loadAndRender(): Promise<void> {
-    const params: Record<string, number | undefined> = {
-      limit: 200,
+    const baseParams: Record<string, string | number | undefined> = {
+      limit: BILLS_PER_COLUMN,
       jurisdiction_id: selectedJurisdiction ?? undefined,
-      organization_id: selectedOrg ?? undefined,
     };
 
-    let bills: Bill[] = [];
-    try {
-      bills = await fetchBills(params);
-    } catch {
-      /* empty */
-    }
+    const columnResults = await Promise.all(
+      STAGE_CONFIG.map(async (stage) => {
+        if (stage.dbStatuses.length === 0) return { stage, bills: [] as Bill[] };
+
+        const perStatus = await Promise.all(
+          stage.dbStatuses.map((s) =>
+            fetchBills({ ...baseParams, status: s }).catch(() => [] as Bill[]),
+          ),
+        );
+        return { stage, bills: perStatus.flat() };
+      }),
+    );
 
     container.innerHTML = "";
 
@@ -72,53 +97,70 @@ export async function renderLegislationView(container: HTMLElement): Promise<voi
     });
     filterBar.appendChild(jSelect);
 
-    const oLabel = document.createElement("span");
-    oLabel.className = "filter-bar__label";
-    oLabel.textContent = "Organization";
-    filterBar.appendChild(oLabel);
-
-    renderOrgFilter(filterBar, orgs, selectedOrg, (id) => {
-      selectedOrg = id;
-      loadAndRender();
-    });
-
     container.appendChild(filterBar);
 
     const kanban = document.createElement("div");
     kanban.className = "kanban";
 
-    for (const stage of STAGES) {
+    for (const { stage, bills } of columnResults) {
       const col = document.createElement("div");
       col.className = "kanban__column";
 
-      const stageBills = bills.filter((b) => classifyBill(b) === stage);
-
       col.innerHTML = `
         <div class="kanban__column-header">
-          <span class="kanban__column-title">${stage}</span>
-          <span class="kanban__column-count">${stageBills.length}</span>
+          <span class="kanban__column-title">${stage.label}</span>
+          <span class="kanban__column-count">${bills.length}</span>
         </div>
       `;
 
       const body = document.createElement("div");
       body.className = "kanban__column-body";
 
-      for (const bill of stageBills) {
+      for (const bill of bills) {
+        const url = billUrl(bill);
         const card = document.createElement("div");
-        card.className = "kanban__card";
-        card.innerHTML = `
-          <div class="kanban__card-title">${bill.bill_number}: ${truncate(bill.title, 80)}</div>
-          <div class="kanban__card-meta">
-            ${formatDate(bill.introduced_date)} · ${bill.chamber ?? "—"}
-          </div>
-        `;
-        if (bill.full_text_url) {
-          card.addEventListener("click", () => window.open(bill.full_text_url!, "_blank"));
+        card.className = `kanban__card${url ? " kanban__card--linked" : ""}`;
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "kanban__card-title";
+        titleEl.textContent = `${bill.bill_number}: ${truncate(bill.title, 80)}`;
+
+        if (isStaleIntroduced(bill)) {
+          const stale = document.createElement("span");
+          stale.className = "kanban__card-stale";
+          stale.title = `No action in ${STALE_INTRODUCED_DAYS}+ days — likely dormant`;
+          stale.setAttribute("aria-label", "Stale: no recent action");
+          stale.textContent = "\u26A0";
+          titleEl.appendChild(document.createTextNode(" "));
+          titleEl.appendChild(stale);
+        }
+
+        if (url) {
+          const ext = document.createElement("span");
+          ext.className = "kanban__card-ext";
+          ext.title = "Open source";
+          ext.textContent = "\u2197";
+          titleEl.appendChild(document.createTextNode(" "));
+          titleEl.appendChild(ext);
+        }
+
+        const meta = document.createElement("div");
+        meta.className = "kanban__card-meta";
+        const dateSpan = document.createElement("span");
+        applyEventDate(dateSpan, bill.introduced_date, bill.last_action_date);
+        meta.appendChild(dateSpan);
+        meta.appendChild(document.createTextNode(` \u00B7 ${bill.chamber ?? "\u2014"}`));
+
+        card.appendChild(titleEl);
+        card.appendChild(meta);
+
+        if (url) {
+          card.addEventListener("click", () => window.open(url, "_blank", "noopener"));
         }
         body.appendChild(card);
       }
 
-      if (stageBills.length === 0) {
+      if (bills.length === 0) {
         body.innerHTML = '<div class="empty"><div class="empty__text">No bills</div></div>';
       }
 

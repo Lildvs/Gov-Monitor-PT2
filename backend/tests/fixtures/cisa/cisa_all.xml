@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>CISA Cybersecurity Advisories — All</title>
+    <link>https://www.cisa.gov/cybersecurity-advisories</link>
+    <description>Combined feed</description>
+    <item>
+      <title>Joint Cybersecurity Advisory: Vendor X Compromise</title>
+      <link>https://www.cisa.gov/news-events/cybersecurity-advisories/aa26-104a</link>
+      <description>A joint cybersecurity advisory regarding compromise of Vendor X products.</description>
+      <pubDate>Mon, 14 Apr 2026 12:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.cisa.gov/news-events/cybersecurity-advisories/aa26-104a</guid>
+    </item>
+    <item>
+      <title>CISA Issues Alert on Active Exploitation of CVE-2026-00001</title>
+      <link>https://www.cisa.gov/news-events/alerts/al26-088a</link>
+      <description></description>
+      <pubDate>Sun, 13 Apr 2026 18:30:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.cisa.gov/news-events/alerts/al26-088a</guid>
+    </item>
+    <item>
+      <title>ICS Advisory: Industrial Control System Vendor Y</title>
+      <link>https://www.cisa.gov/news-events/ics-advisories/icsa-26-001-01</link>
+      <description>Vulnerabilities in Vendor Y industrial control software.</description>
+      <pubDate>Wed, 09 Apr 2026 14:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.cisa.gov/news-events/ics-advisories/icsa-26-001-01</guid>
+    </item>
+    <item>
+      <title>Old Advisory From 2 Years Ago (should be filtered)</title>
+      <link>https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-001a</link>
+      <description>Old.</description>
+      <pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-001a</guid>
+    </item>
+  </channel>
+</rss>

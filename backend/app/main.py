@@ -24,15 +24,38 @@ from app.routers import (
     testimony,
     worker_health,
 )
+from app.seeds.jurisdictions import seed_jurisdictions
+from app.seeds.bill_action_normalization import seed_bill_action_normalization
+from app.config import install_log_redaction
 from app.websocket import ConnectionManager
+from app.workers.governor_configs import load_governor_overrides
 from app.workers.scheduler import launch_scheduler, shutdown_scheduler
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    install_log_redaction()
+
     manager = ConnectionManager()
     app.state.ws_manager = manager
     relay_task = asyncio.create_task(manager.relay_from_redis())
+
+    count = await seed_jurisdictions()
+    if count:
+        logger.info("Seeded %d jurisdictions", count)
+
+    norm_count = await seed_bill_action_normalization()
+    if norm_count:
+        logger.info("Seeded %d bill action normalization mappings", norm_count)
+
+    overrides = await load_governor_overrides()
+    if overrides:
+        logger.info("Applied %d governor overrides from database", overrides)
+
     await launch_scheduler()
     try:
         yield

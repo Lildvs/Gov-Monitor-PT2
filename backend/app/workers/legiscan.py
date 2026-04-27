@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import re
 from datetime import datetime
 from typing import Any
 
@@ -11,9 +13,16 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.config import settings
 from app.database import async_session
+from app.dateutils import parse_html_event_date
 from app.models.bill import Bill, BillAction, BillSponsor
 from app.models.jurisdiction import Jurisdiction
+from app.models.legislative_session import LegislativeSession
 from app.models.official import Official
+from app.services.bill_status import (
+    classify_action,
+    derive_bill_status,
+    set_bill_status,
+)
 from app.workers.base import BaseWorker
 
 logger = logging.getLogger(__name__)
@@ -38,6 +47,11 @@ LEGISCAN_CHAMBER_MAP: dict[str, str] = {
 
 INTER_REQUEST_DELAY = 2.0
 MAX_BILL_DETAIL_PER_POLL = 10
+# Per-poll budget for getBill calls used to backfill introduced_date and
+# history on master-list rows that the watch-list path never enriches.
+# 25 calls × 2s delay = ~50s per poll, which fits inside the 5-min interval
+# without burning meaningful LegiScan quota.
+MAX_MASTERLIST_ENRICH_PER_POLL = 25
 MAX_PERSON_PER_POLL = 5
 MAX_ROLLCALL_PER_POLL = 5
 MAX_MASTERLIST_STATES_PER_POLL = 5
@@ -56,15 +70,17 @@ _poll_rotation_index = 0
 
 
 def _parse_date(value: str | None) -> datetime | None:
-    """Parse a date string into a timezone-naive datetime, or None."""
+    """Parse a LegiScan date string into naive UTC, or ``None``.
+
+    Date-only formats (``%Y-%m-%d``, ``%m/%d/%Y``) are normalized to noon UTC
+    by the shared parser to avoid ET-formatting day rollback in the frontend.
+    """
     if not value or value == "0000-00-00":
         return None
-    for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y"):
-        try:
-            return datetime.strptime(value, fmt)
-        except ValueError:
-            continue
-    return None
+    return parse_html_event_date(
+        value,
+        ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y"),
+    )
 
 
 def _status_text(status_code: int | str | None) -> str:
@@ -194,6 +210,13 @@ class LegiScanWorker(BaseWorker):
                     key=lambda s: s.get("year_end", s.get("year_start", 0)),
                     reverse=True,
                 )
+                # Persist EVERY session we receive (not just the most recent
+                # two) so the dead-bill sweeper has the full sine_die history
+                # to reason against. The slice below only controls which
+                # sessions we tag for downstream master-list polling.
+                jurisdiction_map = await self._build_jurisdiction_map()
+                await self._persist_sessions(state, sessions, jurisdiction_map)
+
                 for s in sessions[:RECENT_SESSIONS_PER_STATE]:
                     s["_state"] = state
                     all_sessions.append(s)
@@ -202,6 +225,73 @@ class LegiScanWorker(BaseWorker):
                 logger.exception("Error fetching session list for state=%s", state)
 
         return all_sessions
+
+    async def _persist_sessions(
+        self,
+        state: str,
+        sessions: list[dict[str, Any]],
+        jurisdiction_map: dict[str, int],
+    ) -> None:
+        """Upsert LegiScan session rows into ``legislative_sessions``.
+
+        ``sine_die`` flips on session adjournment; we record the moment we
+        first observe the flip in ``adjourned_at`` (LegiScan does not expose
+        an adjournment timestamp directly).
+        """
+        jid = jurisdiction_map.get(state.upper())
+        if not jid:
+            return
+
+        async with async_session() as db:
+            for entry in sessions:
+                if not isinstance(entry, dict):
+                    continue
+                sid = entry.get("session_id")
+                if sid is None:
+                    continue
+                sid_str = str(sid)
+                sine_die = bool(entry.get("sine_die"))
+                prior = bool(entry.get("prior"))
+                special = bool(entry.get("special"))
+
+                existing = (await db.execute(
+                    select(LegislativeSession).where(
+                        LegislativeSession.jurisdiction_id == jid,
+                        LegislativeSession.session_id == sid_str,
+                        LegislativeSession.source == "legiscan",
+                    ),
+                )).scalar_one_or_none()
+
+                adjourned_at = None
+                if sine_die and (existing is None or not existing.sine_die):
+                    adjourned_at = datetime.utcnow()
+                elif existing is not None:
+                    adjourned_at = existing.adjourned_at
+
+                payload = {
+                    "session_name": entry.get("session_name"),
+                    "year_start": entry.get("year_start"),
+                    "year_end": entry.get("year_end"),
+                    "sine_die": sine_die,
+                    "prior": prior,
+                    "special": special,
+                    "session_tag": entry.get("session_tag"),
+                    "session_title": entry.get("session_title"),
+                    "adjourned_at": adjourned_at,
+                }
+
+                if existing is None:
+                    db.add(LegislativeSession(
+                        jurisdiction_id=jid,
+                        session_id=sid_str,
+                        source="legiscan",
+                        **payload,
+                    ))
+                else:
+                    for key, value in payload.items():
+                        setattr(existing, key, value)
+
+            await db.commit()
 
     # ------------------------------------------------------------------
     # 3. getMasterList — full bill listing for a session
@@ -291,8 +381,22 @@ class LegiScanWorker(BaseWorker):
         session_name: str,
         state: str,
     ) -> None:
-        """Upsert basic bill records from the master list into the DB."""
+        """Upsert basic bill records from the master list into the DB.
+
+        The master-list response carries only the *last* action; we classify it
+        with ``classify_action`` so ``bill_actions.action_type`` is populated
+        from day one (no more 100% NULL column), and we run
+        ``derive_bill_status`` post-upsert so bills with a richer history
+        (already loaded by ``_upsert_full_bill``) don't get walked backward
+        when the master-list reports a clerical no-op.
+        """
+        # Single load of the normalization snapshot for the whole session
+        # save 41+ round-trips per master-list pass.
+        from app.services.bill_status import _load_normalization_index
+
         async with async_session() as db:
+            norm_index = await _load_normalization_index(db)
+
             for _key, entry in masterlist.items():
                 if not isinstance(entry, dict):
                     continue
@@ -307,6 +411,14 @@ class LegiScanWorker(BaseWorker):
                 last_action = _parse_date(entry.get("last_action_date"))
                 last_action_desc = entry.get("last_action", "")
 
+                safe_number = bill_number.replace(" ", "/")
+                year_match = re.search(r"\d{4}", session_name) if session_name else None
+                url_session = year_match.group() if year_match else session_name or ""
+                full_text_url = (
+                    entry.get("url")
+                    or f"https://legiscan.com/{state}/bill/{safe_number}/{url_session}"
+                )
+
                 stmt = pg_insert(Bill).values(
                     jurisdiction_id=jurisdiction_id,
                     source_id=source_id,
@@ -315,35 +427,76 @@ class LegiScanWorker(BaseWorker):
                     status=status,
                     last_action_date=last_action,
                     session=session_name,
+                    full_text_url=full_text_url,
                 ).on_conflict_do_update(
                     index_elements=[Bill.source_id],
+                    # NOTE: we deliberately do NOT clobber ``status`` here;
+                    # the walker below decides the final value to honor the
+                    # no-walk-backward invariant.
                     set_={
                         "title": title or f"{state} {bill_number}",
-                        "status": status,
                         "last_action_date": last_action,
                         "session": session_name,
+                        "full_text_url": full_text_url,
                     },
                 )
                 await db.execute(stmt)
 
                 if last_action and last_action_desc:
-                    existing_bill = (await db.execute(
-                        select(Bill.id).where(Bill.source_id == source_id),
+                    db_bill = (await db.execute(
+                        select(Bill).where(Bill.source_id == source_id),
                     )).scalar_one_or_none()
-                    if existing_bill:
-                        existing_action = (await db.execute(
-                            select(BillAction.id).where(
-                                BillAction.bill_id == existing_bill,
-                                BillAction.description == last_action_desc,
-                                BillAction.action_date == last_action,
-                            ),
-                        )).scalar_one_or_none()
-                        if not existing_action:
-                            db.add(BillAction(
-                                bill_id=existing_bill,
-                                action_date=last_action,
-                                description=last_action_desc,
-                            ))
+                    if db_bill is None:
+                        continue
+
+                    existing_action = (await db.execute(
+                        select(BillAction).where(
+                            BillAction.bill_id == db_bill.id,
+                            BillAction.description == last_action_desc,
+                            BillAction.action_date == last_action,
+                        ),
+                    )).scalar_one_or_none()
+
+                    classified = await classify_action(
+                        last_action_desc,
+                        source="legiscan",
+                        session=db,
+                        index=norm_index,
+                    )
+
+                    if not existing_action:
+                        db.add(BillAction(
+                            bill_id=db_bill.id,
+                            action_date=last_action,
+                            action_type=classified,
+                            description=last_action_desc,
+                        ))
+                    elif classified and not existing_action.action_type:
+                        existing_action.action_type = classified
+
+                    await db.flush()
+
+                    actions = (await db.execute(
+                        select(BillAction).where(BillAction.bill_id == db_bill.id),
+                    )).scalars().all()
+
+                    derived = await derive_bill_status(
+                        db_bill,
+                        actions,
+                        session=db,
+                        source="legiscan",
+                        index=norm_index,
+                    )
+                    candidate = derived or status
+                    set_bill_status(db_bill, candidate, when=last_action)
+                else:
+                    db_bill = (await db.execute(
+                        select(Bill).where(Bill.source_id == source_id),
+                    )).scalar_one_or_none()
+                    if db_bill is not None:
+                        # New row with no actions yet — accept the master-list
+                        # status verbatim (it's our only signal).
+                        set_bill_status(db_bill, status, when=last_action)
 
             await db.commit()
 
@@ -413,6 +566,71 @@ class LegiScanWorker(BaseWorker):
 
         return details, sponsor_people_ids, roll_call_ids
 
+    async def _enrich_unparsed_master_bills(
+        self,
+        client: httpx.AsyncClient,
+        jurisdiction_map: dict[str, int],
+    ) -> list[dict[str, Any]]:
+        """Backfill ``introduced_date`` and full history for masterlist rows.
+
+        ``_fetch_bill_details`` only runs against the LegiScan watch list, so
+        bulk masterlist inserts never gain ``history``-derived fields. This
+        method picks ``MAX_MASTERLIST_ENRICH_PER_POLL`` rows where
+        ``introduced_date IS NULL`` (newest first), calls ``getBill`` once
+        each, and routes the response through ``_upsert_full_bill`` so the
+        existing on-conflict logic populates introduced/last-action dates,
+        chamber, subjects, and per-action history rows.
+        """
+        async with async_session() as db:
+            result = await db.execute(
+                select(Bill.source_id)
+                .where(
+                    Bill.source_id.like("legiscan:%"),
+                    Bill.introduced_date.is_(None),
+                )
+                .order_by(Bill.created_at.desc())
+                .limit(MAX_MASTERLIST_ENRICH_PER_POLL),
+            )
+            source_ids = [row[0] for row in result.all()]
+
+        if not source_ids:
+            return []
+
+        results: list[dict[str, Any]] = []
+        for sid in source_ids:
+            try:
+                bill_id = int(sid.split(":", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            try:
+                await asyncio.sleep(INTER_REQUEST_DELAY)
+                payload = await self._api_call(client, "getBill", id=bill_id)
+                if payload.get("status") not in (None, "OK", "SUCCESS"):
+                    logger.warning(
+                        "LegiScan getBill(%s) backfill status: %s",
+                        bill_id,
+                        payload.get("status"),
+                    )
+                    continue
+                bill_data = payload.get("bill") or {}
+                state = (bill_data.get("state") or "").upper()
+                jid = jurisdiction_map.get(state) if state else None
+                if not jid:
+                    continue
+                await self._upsert_full_bill(bill_data, jid)
+                results.append({"bill_id": bill_id, "state": state})
+            except Exception:
+                logger.exception(
+                    "LegiScan masterlist enrichment failed bill_id=%s", bill_id,
+                )
+        if results:
+            logger.info(
+                "LegiScan enriched %d/%d masterlist bills with introduced_date",
+                len(results),
+                len(source_ids),
+            )
+        return results
+
     async def _upsert_full_bill(
         self,
         bill_data: dict[str, Any],
@@ -436,10 +654,10 @@ class LegiScanWorker(BaseWorker):
         )
 
         texts = bill_data.get("texts", [])
-        full_text_url = None
+        full_text_url = bill_data.get("url") or None
         if texts and isinstance(texts, list):
             latest_text = texts[-1] if texts else {}
-            full_text_url = latest_text.get("state_link") or latest_text.get("url")
+            full_text_url = latest_text.get("state_link") or latest_text.get("url") or full_text_url
 
         subjects = bill_data.get("subjects", [])
         subjects_str = None
@@ -460,7 +678,11 @@ class LegiScanWorker(BaseWorker):
             introduced_date = _parse_date(sorted_history[0].get("date"))
             last_action_date = _parse_date(sorted_history[-1].get("date"))
 
+        from app.services.bill_status import _load_normalization_index
+
         async with async_session() as db:
+            norm_index = await _load_normalization_index(db)
+
             stmt = pg_insert(Bill).values(
                 jurisdiction_id=jurisdiction_id,
                 source_id=source_id,
@@ -476,10 +698,13 @@ class LegiScanWorker(BaseWorker):
                 full_text_url=full_text_url,
             ).on_conflict_do_update(
                 index_elements=[Bill.source_id],
+                # Status is decided post-walker (see set_bill_status below) so
+                # we don't clobber a higher rank with the LegiScan status code,
+                # which is sometimes lossy (e.g. ``passed`` reuses for both
+                # ``passed_chamber`` and ``enacted``).
                 set_={
                     "title": title or bill_number,
                     "summary": description or None,
-                    "status": status,
                     "introduced_date": introduced_date,
                     "last_action_date": last_action_date,
                     "chamber": chamber,
@@ -491,9 +716,10 @@ class LegiScanWorker(BaseWorker):
             await db.execute(stmt)
             await db.flush()
 
-            db_bill_id = (await db.execute(
-                select(Bill.id).where(Bill.source_id == source_id),
+            db_bill = (await db.execute(
+                select(Bill).where(Bill.source_id == source_id),
             )).scalar_one()
+            db_bill_id = db_bill.id
 
             if history and isinstance(history, list):
                 for action in history:
@@ -501,8 +727,15 @@ class LegiScanWorker(BaseWorker):
                     action_desc = action.get("action", "")
                     action_chamber = _chamber_text(action.get("chamber"))
 
+                    classified = await classify_action(
+                        action_desc,
+                        source="legiscan",
+                        session=db,
+                        index=norm_index,
+                    )
+
                     existing = (await db.execute(
-                        select(BillAction.id).where(
+                        select(BillAction).where(
                             BillAction.bill_id == db_bill_id,
                             BillAction.description == action_desc,
                             BillAction.action_date == action_date,
@@ -510,14 +743,39 @@ class LegiScanWorker(BaseWorker):
                     )).scalar_one_or_none()
 
                     if not existing:
-                        action_type = action.get("type")
+                        # ``action.get("type")`` is a LegiScan internal code
+                        # (1=intro, 5=vote, etc.) — preserve it verbatim only
+                        # when we couldn't classify the wording, so downstream
+                        # consumers can still trust ``action_type`` carries
+                        # the canonical lifecycle stage.
+                        ls_type = action.get("type")
                         db.add(BillAction(
                             bill_id=db_bill_id,
                             action_date=action_date,
-                            action_type=str(action_type) if action_type else None,
+                            action_type=classified or (str(ls_type) if ls_type else None),
                             description=action_desc,
                             chamber=action_chamber,
                         ))
+                    elif classified and not existing.action_type:
+                        existing.action_type = classified
+
+            await db.flush()
+
+            actions = (await db.execute(
+                select(BillAction).where(BillAction.bill_id == db_bill_id),
+            )).scalars().all()
+            derived = await derive_bill_status(
+                db_bill,
+                actions,
+                session=db,
+                source="legiscan",
+                index=norm_index,
+            )
+            set_bill_status(
+                db_bill,
+                derived or status,
+                when=last_action_date,
+            )
 
             sponsors = bill_data.get("sponsors", [])
             if sponsors and isinstance(sponsors, list):
@@ -786,7 +1044,14 @@ class LegiScanWorker(BaseWorker):
     # Main poll orchestrator
     # ------------------------------------------------------------------
 
+    @property
+    def rotation_cycles(self) -> int:
+        return math.ceil(len(ALL_STATE_ABBRS) / MAX_MASTERLIST_STATES_PER_POLL)
+
     async def poll(self) -> list[dict]:
+        return await self._poll_with_states(self._next_rotation_states())
+
+    async def _poll_with_states(self, rotation_states: list[str]) -> list[dict]:
         if not settings.legiscan_api_key.strip():
             logger.warning("LegiScan API key is empty; skipping poll")
             return []
@@ -800,7 +1065,6 @@ class LegiScanWorker(BaseWorker):
 
         async with httpx.AsyncClient(timeout=120.0) as client:
 
-            # --- 1. Monitor list (change detection) ---
             monitor_entries = await self._safe_call(
                 self._fetch_monitor_list, client,
             )
@@ -814,10 +1078,6 @@ class LegiScanWorker(BaseWorker):
                 if e.get("state")
             }
 
-            # --- 2. Rotating state master list pull ---
-            # Always pull bills for a rotating slice of states,
-            # regardless of whether the monitor list has entries.
-            rotation_states = self._next_rotation_states()
             all_target_states = sorted(monitor_states | set(rotation_states))
 
             sessions = await self._safe_call(
@@ -827,7 +1087,6 @@ class LegiScanWorker(BaseWorker):
                 {"source": "session", **s} for s in sessions
             )
 
-            # --- 3. Master list for target states ---
             master_bills = await self._safe_call(
                 self._fetch_master_lists,
                 client,
@@ -838,7 +1097,6 @@ class LegiScanWorker(BaseWorker):
                 {"source": "masterlist", **b} for b in master_bills
             )
 
-            # --- 4. Bill details for changed bills ---
             bill_details, sponsor_ids, rc_ids = [], set(), set()
             if monitor_entries:
                 result = await self._safe_call(
@@ -854,7 +1112,14 @@ class LegiScanWorker(BaseWorker):
                         for b in bill_details
                     )
 
-            # --- 5. People (sponsors of changed bills) ---
+            enriched = await self._safe_call(
+                self._enrich_unparsed_master_bills, client, jurisdiction_map,
+            )
+            if enriched:
+                out.extend(
+                    {"source": "masterlist_enrich", **e} for e in enriched
+                )
+
             if sponsor_ids:
                 people = await self._safe_call(
                     self._fetch_people, client, sponsor_ids, jurisdiction_map,
@@ -864,7 +1129,6 @@ class LegiScanWorker(BaseWorker):
                     for p in people
                 )
 
-            # --- 6. Roll calls for changed bills ---
             if rc_ids:
                 roll_calls = await self._safe_call(
                     self._fetch_roll_calls, client, rc_ids,
