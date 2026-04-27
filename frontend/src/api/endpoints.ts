@@ -105,3 +105,13 @@ interface TriggerUpdateResult {
 
 export const triggerUpdate = () =>
   post<TriggerUpdateResult>("/admin/trigger-update", {});
+
+export interface StatePackStatus {
+  available: boolean;
+  version: string | null;
+  state_count: number;
+  install_url: string;
+}
+
+export const fetchStatePackStatus = () =>
+  get<StatePackStatus>("/admin/state-pack/status");

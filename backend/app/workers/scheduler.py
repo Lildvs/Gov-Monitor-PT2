@@ -154,6 +154,13 @@ _PHASE_B_JOBS: list[tuple[type, dict, str, int]] = [
 ]
 
 
+_STATE_PACK_JOB_IDS = frozenset({
+    "governor_scraper",
+    "governor_recon",
+    "governor_transition",
+})
+
+
 def _build_jobs() -> list[tuple[BaseWorker, IntervalTrigger, str]]:
     """Concrete (worker, trigger, job_id) triples ready for APScheduler.
 
@@ -161,12 +168,25 @@ def _build_jobs() -> list[tuple[BaseWorker, IntervalTrigger, str]]:
     each one's *first* trigger fire happens at ``now + offset`` rather
     than ``now + interval``. APScheduler also receives ``jitter`` to
     avoid alignment between recurring fires after long uptimes.
+
+    State-pack-dependent jobs (governor_scraper, governor_recon,
+    governor_transition) are skipped automatically when the commercial
+    ``govmonitor_state_pack`` package is not installed.
     """
+    from app.state_pack import STATE_PACK_AVAILABLE
+
     out: list[tuple[BaseWorker, IntervalTrigger, str]] = []
-    out.extend(
-        (cls(), IntervalTrigger(**kwargs), job_id)
-        for cls, kwargs, job_id in _JOBS
-    )
+    skipped: list[str] = []
+    for cls, kwargs, job_id in _JOBS:
+        if not STATE_PACK_AVAILABLE and job_id in _STATE_PACK_JOB_IDS:
+            skipped.append(job_id)
+            continue
+        out.append((cls(), IntervalTrigger(**kwargs), job_id))
+    if skipped:
+        logger.info(
+            "Scheduler: skipping %d state-pack job(s) (state-pack not installed): %s",
+            len(skipped), ", ".join(skipped),
+        )
     now = datetime.utcnow()
     for cls, trigger_kwargs, job_id, offset_s in _PHASE_B_JOBS:
         kwargs = dict(trigger_kwargs)
@@ -253,7 +273,7 @@ def shutdown_scheduler() -> None:
 
 async def start_scheduler() -> None:
     """Standalone entry-point that blocks forever (for running outside FastAPI)."""
-    from app.workers.governor_configs import load_governor_overrides
+    from app.state_pack import load_governor_overrides
 
     overrides = await load_governor_overrides()
     if overrides:

@@ -1,7 +1,9 @@
 """Pytest fixtures: AsyncClient (ASGI) and async SQLite session for API tests."""
 
 from collections.abc import AsyncIterator
+from importlib.util import find_spec
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -11,6 +13,25 @@ import app.models  # noqa: F401 — register models on metadata
 from app.database import Base, get_db
 from app.main import app
 from app.models.bill import Bill
+
+_STATE_PACK_AVAILABLE = find_spec("govmonitor_state_pack") is not None
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Auto-skip tests marked ``requires_state_pack`` when the package is missing.
+
+    Centralises the gate so individual tests don't repeat boilerplate, and so
+    the public CI (which intentionally runs without the commercial state-pack)
+    skips cleanly with a single, consistent reason string.
+    """
+    if _STATE_PACK_AVAILABLE:
+        return
+    skip_marker = pytest.mark.skip(
+        reason="govmonitor-state-pack not installed; commercial add-on required.",
+    )
+    for item in items:
+        if "requires_state_pack" in item.keywords:
+            item.add_marker(skip_marker)
 
 
 def _drop_postgres_only_bill_fts_index() -> None:

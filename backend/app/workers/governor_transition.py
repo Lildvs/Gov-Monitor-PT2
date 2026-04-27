@@ -19,7 +19,7 @@ from app.config import settings
 from app.database import async_session
 from app.models.data_source import DataSourceStatus
 from app.workers.base import BaseWorker
-from app.workers.governor_configs import STATE_CONFIGS
+from app.state_pack import STATE_CONFIGS, STATE_PACK_AVAILABLE
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,10 @@ class GovernorTransitionWorker(BaseWorker):
         return "interval_days=7"
 
     async def poll(self) -> list[dict]:
+        if not STATE_PACK_AVAILABLE:
+            logger.debug("governor_transition: state-pack not installed, skipping")
+            return []
+
         results: list[dict] = []
         today = date.today()
 

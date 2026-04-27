@@ -32,7 +32,7 @@ from app.models.press_event import PressEvent
 from app.utils import classify_guidance_category, normalize_eo_title, strip_html
 from app.workers.akamai_navigate_headers import AKAMAI_NAVIGATE_HEADERS
 from app.workers.base import BaseWorker
-from app.workers.governor_configs import STATE_CONFIGS, StateScraperConfig
+from app.state_pack import STATE_CONFIGS, STATE_PACK_AVAILABLE, StateScraperConfig
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +166,10 @@ class GovernorScraperWorker(BaseWorker):
         return "interval_minutes=120"
 
     async def poll(self) -> list[dict]:
+        if not STATE_PACK_AVAILABLE:
+            logger.debug("governor_scraper: state-pack not installed, skipping")
+            return []
+
         results: list[dict] = []
         for abbr, config in STATE_CONFIGS.items():
             if config.skip:
@@ -1408,6 +1412,10 @@ class GovernorReconWorker(BaseWorker):
         return "interval_days=30"
 
     async def poll(self) -> list[dict]:
+        if not STATE_PACK_AVAILABLE:
+            logger.debug("governor_recon: state-pack not installed, skipping")
+            return []
+
         results: list[dict] = []
         scraper = GovernorScraperWorker()
 

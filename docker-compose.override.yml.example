@@ -1,0 +1,32 @@
+# docker-compose.override.yml.example
+#
+# Optional commercial-pack dev loop.
+#
+# Copy this file to ``docker-compose.override.yml`` (gitignored) to enable the
+# commercial ``govmonitor-state-pack`` add-on without rebuilding the image.
+# This bind-mounts the package source from a sibling directory so edits in the
+# state-pack repo are picked up live by the backend and worker containers.
+#
+# Prerequisite:
+#   git clone https://github.com/Lildvs/govmonitor-state-pack.git \
+#     ../govmonitor-state-pack
+#
+# Usage:
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+#   docker compose up -d --force-recreate backend workers
+#
+# Read-only mount (`:ro`) is intentional - editing should happen on the host,
+# not from inside the container, to avoid UID/GID surprises.
+#
+# To disable the state-pack again, simply delete or rename
+# ``docker-compose.override.yml`` and restart the stack; the public framework
+# will gracefully fall back to federal-only mode (see app/state_pack.py).
+
+services:
+  backend:
+    volumes:
+      - ../govmonitor-state-pack/src/govmonitor_state_pack:/app/govmonitor_state_pack:ro
+
+  workers:
+    volumes:
+      - ../govmonitor-state-pack/src/govmonitor_state_pack:/app/govmonitor_state_pack:ro

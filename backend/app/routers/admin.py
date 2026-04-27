@@ -16,12 +16,55 @@ from app.models.data_source import DataSourceStatus
 from app.models.executive_order import ExecutiveOrder
 from app.models.governor_override import GovernorOverride
 from app.models.press_event import PressEvent
-from app.workers.governor_configs import STATE_CONFIGS, GovernorTerm
-from app.workers.scheduler import _JOBS, run_worker
+from app.state_pack import (
+    STATE_CONFIGS,
+    STATE_PACK_AVAILABLE,
+    STATE_PACK_VERSION,
+    GovernorTerm,
+)
+from app.workers.scheduler import _JOBS, _STATE_PACK_JOB_IDS, run_worker
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+_STATE_PACK_INSTALL_URL = (
+    "https://github.com/Lildvs/Gov-Monitor-PT2/blob/main/COMMERCIAL.md"
+)
+
+
+def _require_state_pack() -> None:
+    """Raise 503 with install pointer when the commercial state-pack is missing."""
+    if not STATE_PACK_AVAILABLE:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "state_pack_not_installed",
+                "message": (
+                    "This endpoint requires the commercial govmonitor-state-pack. "
+                    "The public framework is running in federal-only mode."
+                ),
+                "install_url": _STATE_PACK_INSTALL_URL,
+            },
+        )
+
+
+class StatePackStatusResponse(BaseModel):
+    available: bool
+    version: str | None
+    state_count: int
+    install_url: str
+
+
+@router.get("/state-pack/status", response_model=StatePackStatusResponse)
+async def state_pack_status() -> StatePackStatusResponse:
+    """Return state-pack availability for client-side feature gating."""
+    return StatePackStatusResponse(
+        available=STATE_PACK_AVAILABLE,
+        version=STATE_PACK_VERSION,
+        state_count=len(STATE_CONFIGS),
+        install_url=_STATE_PACK_INSTALL_URL,
+    )
 
 
 class GovernorConfirmRequest(BaseModel):
@@ -39,6 +82,7 @@ class GovernorConfirmResponse(BaseModel):
 
 @router.post("/governor-confirm", response_model=GovernorConfirmResponse)
 async def confirm_governor(body: GovernorConfirmRequest):
+    _require_state_pack()
     abbr = body.state_abbr.upper()
     config = STATE_CONFIGS.get(abbr)
     if config is None:
@@ -231,6 +275,8 @@ async def trigger_update():
     launched: list[str] = []
 
     for cls, _interval_kwargs, job_id in _JOBS:
+        if not STATE_PACK_AVAILABLE and job_id in _STATE_PACK_JOB_IDS:
+            continue
         worker = cls()
         cycles = worker.rotation_cycles
         worker_specs.append((worker, cycles, job_id))

@@ -27,7 +27,7 @@ from app.seeds.jurisdictions import seed_jurisdictions
 from app.seeds.bill_action_normalization import seed_bill_action_normalization
 from app.config import install_log_redaction
 from app.websocket import ConnectionManager
-from app.workers.governor_configs import load_governor_overrides
+from app.state_pack import load_governor_overrides
 from app.workers.scheduler import launch_scheduler, shutdown_scheduler
 
 import logging

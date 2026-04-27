@@ -1,5 +1,9 @@
 import maplibregl from "maplibre-gl";
-import { fetchStatsByJurisdiction } from "../api/endpoints.js";
+import {
+  fetchStatePackStatus,
+  fetchStatsByJurisdiction,
+  type StatePackStatus,
+} from "../api/endpoints.js";
 import type { JurisdictionActivity } from "../types/api.js";
 
 const US_STATES_GEOJSON =
@@ -21,6 +25,7 @@ let activityByName: Map<string, JurisdictionActivity> = new Map();
 let cachedGeoJSON: GeoJSON.FeatureCollection | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let highlightedStateName: string | null = null;
+let statePackStatus: StatePackStatus | null = null;
 
 export type StateClickHandler = (
   stateName: string,
@@ -38,6 +43,44 @@ async function loadActivityData(): Promise<void> {
   } catch {
     activityByName.clear();
   }
+}
+
+async function loadStatePackStatus(): Promise<void> {
+  try {
+    statePackStatus = await fetchStatePackStatus();
+  } catch {
+    statePackStatus = null;
+  }
+}
+
+function renderStatePackEmptyBanner(
+  container: HTMLElement,
+  status: StatePackStatus,
+): void {
+  const banner = document.createElement("div");
+  banner.className = "map-state-pack-banner";
+  banner.setAttribute("role", "status");
+
+  const title = document.createElement("div");
+  title.className = "map-state-pack-banner__title";
+  title.textContent = "State coverage not enabled";
+
+  const body = document.createElement("div");
+  body.className = "map-state-pack-banner__body";
+  body.textContent =
+    "This build is running in federal-only mode. Per-state activity, " +
+    "governor scrapers, and 50-state agency monitoring require the " +
+    "commercial govmonitor-state-pack add-on.";
+
+  const link = document.createElement("a");
+  link.className = "map-state-pack-banner__link";
+  link.href = status.install_url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = "Learn more / install";
+
+  banner.append(title, body, link);
+  container.appendChild(banner);
 }
 
 function injectActivityIntoGeoJSON(
@@ -208,7 +251,7 @@ export async function renderMapView(
   container: HTMLElement,
   onStateClick: StateClickHandler,
 ): Promise<void> {
-  await loadActivityData();
+  await Promise.all([loadActivityData(), loadStatePackStatus()]);
 
   const federalActivity = activityByName.get("Federal") ?? null;
 
@@ -224,6 +267,10 @@ export async function renderMapView(
     shell.federalBar.addEventListener("click", () => {
       onStateClick("Federal", "US", federalActivity);
     });
+  }
+
+  if (statePackStatus && !statePackStatus.available) {
+    renderStatePackEmptyBanner(shell.root, statePackStatus);
   }
 
   const canvas = document.getElementById("map-canvas");

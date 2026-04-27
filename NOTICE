@@ -1,0 +1,92 @@
+Gov-Monitor
+Copyright (C) 2025-2026 Maurice M. Moore
+
+This product includes software developed by third parties under their own
+licenses. The complete source for the project is licensed under AGPL-3.0
+(see LICENSE). The notices below are provided in addition to the license
+for attribution and disclosure purposes.
+
+================================================================================
+Backend (Python) third-party dependencies
+================================================================================
+
+The backend depends on the following packages, each distributed under its
+own license. The relevant text of each license is available with the
+package on PyPI; the table below lists the SPDX identifier for quick
+reference.
+
+  fastapi             - MIT
+  uvicorn             - BSD-3-Clause
+  sqlalchemy          - MIT
+  aiosqlite           - MIT
+  asyncpg             - Apache-2.0
+  psycopg2-binary     - LGPL-3.0-or-later (with OpenSSL/PostgreSQL exceptions)
+  alembic             - MIT
+  pydantic            - MIT
+  pydantic-settings   - MIT
+  httpx               - BSD-3-Clause
+  feedparser          - BSD-2-Clause
+  redis               - MIT
+  apscheduler         - MIT
+  python-dotenv       - BSD-3-Clause
+  beautifulsoup4      - MIT
+  lxml                - BSD-3-Clause
+  pyyaml              - MIT
+  pytest              - MIT
+  pytest-asyncio      - Apache-2.0
+  pytest-httpx        - MIT
+  coverage            - Apache-2.0
+  playwright          - Apache-2.0
+  psutil              - BSD-3-Clause
+  pdfplumber          - MIT
+
+The Playwright runtime additionally bundles Chromium, which is distributed
+under a combination of BSD, MIT, Apache-2.0, and LGPL licenses; full
+attribution is shipped inside the Playwright distribution.
+
+================================================================================
+Frontend (Node.js / TypeScript) third-party dependencies
+================================================================================
+
+The frontend depends on, among others:
+
+  maplibre-gl         - BSD-3-Clause
+  vite                - MIT
+  typescript          - Apache-2.0
+
+A complete list with versions and licenses is generated at build time and
+available via `npm ls --json` in the `frontend/` directory.
+
+================================================================================
+External data sources
+================================================================================
+
+Gov-Monitor consumes data from public U.S. government APIs and feeds
+including (non-exhaustive):
+
+  - Congress.gov / GovInfo.gov         - U.S. Government Publishing Office
+  - Federal Register API                - National Archives
+  - Regulations.gov v4 API              - GSA
+  - SAM.gov API                         - GSA
+  - CourtListener API                   - Free Law Project (CC-BY)
+  - OpenStates API                      - Plural Policy / Open States Project
+  - LegiScan API                        - LegiScan, Inc.
+
+Use of these APIs is subject to each provider's terms of service and rate
+limits. Gov-Monitor does not redistribute the underlying data; it stores
+local copies for the operator's own monitoring purposes.
+
+================================================================================
+Optional commercial add-on
+================================================================================
+
+The optional `govmonitor-state-pack` package is distributed separately and
+under a different license. See COMMERCIAL.md.
+
+================================================================================
+Disclaimer
+================================================================================
+
+This NOTICE file is provided for informational purposes and is not a
+substitute for the LICENSE. To the maximum extent permitted by applicable
+law, the software is provided "AS IS" without warranties of any kind.
